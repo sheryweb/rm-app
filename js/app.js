@@ -3103,7 +3103,10 @@ async function renderDeal(token, params) {
              <a class="button-outline button-link below" href="#/request-share?deal=${esc(deal.id)}">Share Deal</a>
              <a class="button-outline button-link below" href="#/request-plan?deal=${esc(deal.id)}">Payment Plan Change</a>
              ${
-               deal.stage === "Booked"
+               deal.stage === "Booked" ||
+               (me &&
+                 me.canCancelDirectly &&
+                 ["Reserved", "Sold"].includes(deal.stage))
                  ? `<a class="button-outline button-link below button-reject" href="#/request-cancel?deal=${esc(deal.id)}">${me && me.canCancelDirectly ? "Cancel the Deal" : "Request Cancellation"}</a>`
                  : ""
              }
