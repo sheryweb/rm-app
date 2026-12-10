@@ -7396,7 +7396,7 @@ async function renderPaymentLinkNew(token) {
           : "The mobile is kept in Salesforce only. The link is sent by email."
       }</p>
 
-      <h2 class="form-title">Payment</h2>
+      <h2 class="form-title pay-section">Payment</h2>
       <label class="form-field"><span>Amount (${esc(currency)}) *${amountHint ? " " + esc(amountHint) : ""}</span>
         <input class="search" type="text" inputmode="decimal" id="pay-amount" autocomplete="off" /></label>
       <label class="form-field"><span>Link expiry date *</span>

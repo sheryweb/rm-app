@@ -2251,6 +2251,10 @@ a.button-outline {
   -webkit-user-select: all;
 }
 
+.form .form-title.pay-section {
+  margin-top: 20px;
+}
+
 .pay-done-title {
   text-align: center;
 }
