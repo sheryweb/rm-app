@@ -762,6 +762,14 @@ async function renderHome(token) {
       <a class="button-primary button-link" href="#/activity-new">Record Activity</a>
       <a class="button-outline button-link" href="#/client-new">Add Client</a>
     </div>
+    ${
+      canGeneratePaymentLinks()
+        ? `<div class="quick-actions pay-actions">
+             <a class="button-outline button-link" href="#/payment-link-new">New Payment Link</a>
+             <a class="button-outline button-link" href="#/payment-links">My Payment Links</a>
+           </div>`
+        : ""
+    }
 
     <h3 class="section-title">My Day</h3>
     <div class="tiles">${tiles || emptyBox("Nothing needs attention.")}</div>
@@ -7142,6 +7150,411 @@ function activityForm(token, options, record) {
   draw();
 }
 
+// ------------------------------------------------------------ payment links
+// N-Genius Pay by Link, for System Administrators and Sales Directors only (me.canGeneratePaymentLinks;
+// Salesforce checks it again on every call). The rules are the ones of the Salesforce screen.
+
+const PAYMENT_LINK_PILL = {
+  Generating: "pill-warn",
+  Sent: "pill-info",
+  "Partially Paid": "pill-warn",
+  Paid: "pill-ok",
+  Declined: "pill-urgent",
+  Error: "pill-urgent",
+  Expired: "pill-muted",
+  Cancelled: "pill-muted",
+  Refunded: "pill-muted",
+  "Partially Refunded": "pill-muted"
+};
+
+/** A link the client can still pay: only these offer Copy and Share. */
+const PAYMENT_LINK_OPEN = ["Sent", "Declined", "Partially Paid"];
+
+function canGeneratePaymentLinks() {
+  return Boolean(me && me.canGeneratePaymentLinks);
+}
+
+function amount2(value, currency) {
+  return (
+    (currency ? currency + " " : "") +
+    Number(value || 0).toLocaleString("en-US", {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2
+    })
+  );
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (e) {
+    // an older phone browser: copy through a hidden text box
+    const box = document.createElement("textarea");
+    box.value = text;
+    box.setAttribute("readonly", "");
+    box.style.position = "fixed";
+    box.style.opacity = "0";
+    document.body.appendChild(box);
+    box.select();
+    const copied = document.execCommand("copy");
+    box.remove();
+    if (!copied) {
+      toast("The link could not be copied. Press and hold it to copy.");
+      return;
+    }
+  }
+  toast("Link copied.");
+}
+
+async function sharePaymentLink(url, text) {
+  if (!navigator.share) {
+    await copyText(url);
+    return;
+  }
+  try {
+    await navigator.share({ title: "Payment Link", text, url });
+  } catch (e) {
+    // the share sheet was closed: nothing to do
+  }
+}
+
+/** Copy / Share buttons carry the link in data-pay-url; one listener serves a whole screen. */
+function wirePaymentLinkButtons(container) {
+  container.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-pay-url]");
+    if (!button) {
+      return;
+    }
+    event.preventDefault();
+    if (button.dataset.payAction === "share") {
+      sharePaymentLink(button.dataset.payUrl, button.dataset.payText || "");
+    } else {
+      copyText(button.dataset.payUrl);
+    }
+  });
+}
+
+function paymentLinkButtons(url, text) {
+  return `
+    <div class="pay-buttons">
+      <button type="button" class="button-outline" data-pay-url="${esc(url)}" data-pay-action="copy">Copy Link</button>
+      <button type="button" class="button-outline" data-pay-url="${esc(url)}" data-pay-action="share" data-pay-text="${esc(text)}">Share</button>
+    </div>`;
+}
+
+function paymentLinkRow(link) {
+  const open = link.paymentUrl && PAYMENT_LINK_OPEN.includes(link.status);
+  return `
+    <article class="row">
+      <div class="row-head">
+        <h4>${esc(link.recipientName || "No name")}</h4>
+        <span class="pill ${PAYMENT_LINK_PILL[link.status] || ""}">${esc(link.status)}</span>
+      </div>
+      <p class="muted"><b>${esc(amount2(link.amount, link.currencyCode))}</b> · ${esc(
+        [link.name, link.serial ? "Serial " + link.serial : ""]
+          .filter(Boolean)
+          .join(" · ")
+      )}</p>
+      ${link.recipientEmail ? `<p class="muted">${esc(link.recipientEmail)}</p>` : ""}
+      ${link.description ? `<p class="muted">${esc(link.description)}</p>` : ""}
+      <p class="muted">Generated ${esc(dateTime12(link.createdDate))}${
+        link.expiryDate ? " · expires " + esc(shortDate(link.expiryDate)) : ""
+      }${link.createdByName && me && link.createdByName !== me.name ? " · by " + esc(link.createdByName) : ""}</p>
+      ${
+        open
+          ? paymentLinkButtons(
+              link.paymentUrl,
+              "Payment link for " + amount2(link.amount, link.currencyCode)
+            )
+          : ""
+      }
+    </article>`;
+}
+
+const PAYMENT_LINK_FILTERS = [
+  { key: "all", label: "All" },
+  { key: "Sent", label: "Sent" },
+  { key: "Paid", label: "Paid" },
+  { key: "Declined", label: "Declined" },
+  { key: "Expired", label: "Expired" },
+  { key: "Cancelled", label: "Cancelled" },
+  { key: "Refunded", label: "Refunded" },
+  { key: "Error", label: "Error" }
+];
+
+function paymentLinksRefused() {
+  shell(
+    "Payment Links",
+    errorBox(
+      "Payment links are for System Administrators and Sales Directors only."
+    ),
+    "home",
+    { back: "#/home" }
+  );
+}
+
+/** The links this user can see in Salesforce (their own, or all with the View All permission). */
+function renderPaymentLinks(token, params) {
+  if (!canGeneratePaymentLinks()) {
+    paymentLinksRefused();
+    return;
+  }
+  const status = params.get("status") || "all";
+  const search = params.get("search") || "";
+  shell(
+    "Payment Links",
+    `<a class="button-primary button-link" href="#/payment-link-new">New Payment Link</a>
+     <div class="pay-filters">${chips(PAYMENT_LINK_FILTERS, status, "status")}</div>
+     <input class="search" id="search" type="search" placeholder="Search name, email, serial, description" value="${esc(search)}" />
+     <div class="list" id="list"></div>`,
+    "home",
+    { back: "#/home" }
+  );
+  root
+    .querySelectorAll("[data-status]")
+    .forEach((button) =>
+      button.addEventListener("click", () =>
+        go("payment-links", { status: button.dataset.status, search })
+      )
+    );
+  document
+    .getElementById("search")
+    .addEventListener("change", (event) =>
+      go("payment-links", { status, search: event.target.value.trim() })
+    );
+  const listEl = document.getElementById("list");
+  wirePaymentLinkButtons(listEl);
+  infiniteList(
+    listEl,
+    (offset) =>
+      get("paymentlinks", {
+        status: status === "all" ? "" : status,
+        search,
+        pageSize: PAGE_SIZE,
+        offset
+      }),
+    paymentLinkRow,
+    search || status !== "all"
+      ? "No payment links match."
+      : "No payment links yet. Tap New Payment Link to send one.",
+    token
+  );
+}
+
+/** The form of the Salesforce Pay by Link screen: N-Genius emails the link to the client. */
+async function renderPaymentLinkNew(token) {
+  if (!canGeneratePaymentLinks()) {
+    paymentLinksRefused();
+    return;
+  }
+  shell("New Payment Link", loading(), "home", { back: "#/payment-links" });
+  const options = await get("paymentlinks/options");
+  if (token !== renderToken) {
+    return;
+  }
+  const screen = document.getElementById("screen");
+  if (!options.allowed) {
+    screen.innerHTML =
+      errorBox(options.reason || "Payment links are not available.") +
+      `<a class="button-outline button-link" href="#/payment-links">My Payment Links</a>`;
+    return;
+  }
+  const currency = options.currencyCode || "AED";
+  const min = Number(options.minimumAmount || 0);
+  const max = Number(options.maximumAmount || 0);
+  const amountHint =
+    min && max
+      ? `Between ${amount2(min, currency)} and ${amount2(max, currency)}.`
+      : min
+        ? `At least ${amount2(min, currency)}.`
+        : max
+          ? `Up to ${amount2(max, currency)}.`
+          : "";
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 10);
+
+  screen.innerHTML = `
+    ${options.notice ? `<div class="notice notice-warn">${esc(options.notice)}</div>` : ""}
+    <form class="card form" id="pay-form" novalidate>
+      <h2 class="form-title">Client</h2>
+      <label class="form-field"><span>First name *</span>
+        <input class="search" type="text" id="pay-first" maxlength="80" autocomplete="off" /></label>
+      <label class="form-field"><span>Last name *</span>
+        <input class="search" type="text" id="pay-last" maxlength="80" autocomplete="off" /></label>
+      <label class="form-field"><span>Email * (N-Genius emails the payment link to this address)</span>
+        <input class="search" type="email" inputmode="email" id="pay-email" maxlength="120" autocomplete="off" /></label>
+      <div class="pay-mobile">
+        <label class="form-field"><span>Code</span>
+          <input class="search" type="tel" inputmode="tel" id="pay-code" maxlength="5" value="${esc(options.defaultCountryCode || "+971")}" /></label>
+        <label class="form-field"><span>Mobile (optional)</span>
+          <input class="search" type="tel" inputmode="tel" id="pay-mobile" maxlength="20" autocomplete="off" /></label>
+      </div>
+      <p class="muted">${
+        options.smsEnabled
+          ? "N-Genius also sends the link to this mobile by SMS."
+          : "The mobile is kept in Salesforce only. The link is sent by email."
+      }</p>
+
+      <h2 class="form-title">Payment</h2>
+      <label class="form-field"><span>Amount (${esc(currency)}) *${amountHint ? " " + esc(amountHint) : ""}</span>
+        <input class="search" type="text" inputmode="decimal" id="pay-amount" autocomplete="off" /></label>
+      <label class="form-field"><span>Link expiry date *</span>
+        <input class="search" type="date" id="pay-expiry" min="${today}" value="${esc(options.defaultExpiryDate || "")}" /></label>
+      <label class="form-field"><span>Description * (project and unit: the client sees it, Finance tracks the payment by it)</span>
+        <textarea class="search" rows="3" id="pay-description" maxlength="255"></textarea></label>
+      <label class="form-field"><span>Internal reference (optional, the client never sees it)</span>
+        <input class="search" type="text" id="pay-reference" maxlength="255" autocomplete="off" /></label>
+      <label class="form-field"><span>Message to the client (optional)</span>
+        <textarea class="search" rows="3" id="pay-message" maxlength="500"></textarea></label>
+
+      <div id="form-status"></div>
+      <button class="button-primary" type="submit" id="pay-submit">Review</button>
+      <a class="button-outline button-link below" href="#/payment-links">Cancel</a>
+    </form>`;
+
+  const form = document.getElementById("pay-form");
+  const status = document.getElementById("form-status");
+  const button = document.getElementById("pay-submit");
+  const value = (id) => document.getElementById(id).value.trim();
+  let confirming = false;
+
+  const read = () => ({
+    firstName: value("pay-first"),
+    lastName: value("pay-last"),
+    email: value("pay-email"),
+    countryCode: value("pay-code") || "+971",
+    mobile: value("pay-mobile"),
+    amount: Number(value("pay-amount").replace(/[,\s]/g, "")),
+    expiryDate: value("pay-expiry"),
+    description: value("pay-description"),
+    referenceNote: value("pay-reference"),
+    message: value("pay-message")
+  });
+
+  const problemsOf = (request) => {
+    const problems = [];
+    if (!request.firstName || !request.lastName) {
+      problems.push("First name and last name are required.");
+    }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(request.email)) {
+      problems.push("A valid email address is required.");
+    }
+    if (!(request.amount > 0)) {
+      problems.push("Amount is required.");
+    } else if (min && request.amount < min) {
+      problems.push(`Amount must be at least ${amount2(min, currency)}.`);
+    } else if (max && request.amount > max) {
+      problems.push(`Amount must not exceed ${amount2(max, currency)}.`);
+    }
+    if (!request.expiryDate) {
+      problems.push("Expiry date is required.");
+    } else if (request.expiryDate < today) {
+      problems.push("Expiry date must not be in the past.");
+    }
+    if (!request.description) {
+      problems.push("Description is required.");
+    }
+    return problems;
+  };
+
+  // any change after the review means the review is no longer what will be sent
+  form.addEventListener("input", () => {
+    if (confirming) {
+      confirming = false;
+      button.textContent = "Review";
+      status.innerHTML = "";
+    }
+  });
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const request = read();
+    const problems = problemsOf(request);
+    if (problems.length) {
+      status.innerHTML = errorBox(problems.join(" "));
+      return;
+    }
+    if (!confirming) {
+      confirming = true;
+      button.textContent = "Generate and Email Link";
+      status.innerHTML = `
+        <div class="notice notice-warn notice-left">
+          <p><b>Please check before sending.</b> N-Genius will email this link to the client at once.</p>
+          ${field("Client", request.firstName + " " + request.lastName)}
+          ${field("Email", request.email)}
+          ${field("Amount", amount2(request.amount, currency))}
+          ${field("Expires", shortDate(request.expiryDate))}
+          ${field("Description", request.description)}
+        </div>`;
+      return;
+    }
+    button.disabled = true;
+    status.innerHTML = `<div class="working"><span class="spinner"></span><span>Creating the payment link…</span></div>`;
+    let reserved = null;
+    try {
+      reserved = await post("paymentlinks/reserve", request);
+      const result = await post("paymentlinks/finalize", {
+        recordId: reserved.recordId,
+        request
+      });
+      if (token !== renderToken) {
+        return;
+      }
+      if (!result.success) {
+        confirming = false;
+        button.textContent = "Review";
+        button.disabled = false;
+        status.innerHTML = errorBox(
+          (result.errorMessage || "N-Genius did not create the link.") +
+            " Nothing was sent to the client."
+        );
+        return;
+      }
+      showPaymentLinkDone(result);
+    } catch (error) {
+      if (error instanceof SignedOutError) {
+        handleError(error);
+        return;
+      }
+      confirming = false;
+      button.textContent = "Review";
+      button.disabled = false;
+      status.innerHTML = errorBox(
+        reserved
+          ? error.message +
+              " The link may or may not have been created (" +
+              reserved.recordName +
+              "): check My Payment Links before you try again."
+          : error.message
+      );
+    }
+  });
+}
+
+function showPaymentLinkDone(result) {
+  const screen = document.getElementById("screen");
+  const text = "Payment link for " + (result.amountFormatted || "");
+  screen.innerHTML = `
+    <div class="card">
+      <div class="done-mark">✓</div>
+      <h2 class="form-title pay-done-title">Payment link sent</h2>
+      <p class="muted pay-done-title">N-Genius emailed it to ${esc(result.recipientEmail)}${result.smsSent ? " and sent an SMS" : ""}.</p>
+      ${result.warning ? `<div class="notice notice-warn">${esc(result.warning)}</div>` : ""}
+      ${field("Amount", result.amountFormatted)}
+      ${field("Expires", shortDate(result.expiryDate))}
+      ${field("Payment link number", result.recordName)}
+      ${field("Serial", result.orderReference)}
+      <p class="pay-url">${esc(result.paymentUrl)}</p>
+      ${paymentLinkButtons(result.paymentUrl, text)}
+    </div>
+    <a class="button-primary button-link" href="#/payment-links">My Payment Links</a>
+    <button type="button" class="button-outline below" id="pay-another">New Payment Link</button>`;
+  wirePaymentLinkButtons(screen);
+  document.getElementById("pay-another").addEventListener("click", render);
+  window.scrollTo(0, 0);
+}
+
 // ----------------------------------------------------------------------- me
 
 function renderMe() {
@@ -7161,6 +7574,11 @@ function renderMe() {
        waitingCount ? " (" + waitingCount + " waiting)" : ""
      }</a>
      <a class="button-outline button-link below" href="#/my-requests">My Requests</a>
+     ${
+       canGeneratePaymentLinks()
+         ? `<a class="button-outline button-link below" href="#/payment-links">Payment Links</a>`
+         : ""
+     }
      <a class="button-outline button-link below" href="#/feedback">Send Feedback</a>
      ${installSlot("me")}
      <button class="button-secondary below" id="sign-out">Sign out</button>`,
@@ -7692,6 +8110,10 @@ async function render() {
       await renderActivity(token, params);
     } else if (path === "client-new") {
       await renderClientNew(token, params);
+    } else if (path === "payment-links") {
+      renderPaymentLinks(token, params);
+    } else if (path === "payment-link-new") {
+      await renderPaymentLinkNew(token);
     } else if (path === "me") {
       renderMe();
       // these two screens load nothing themselves: ask Salesforce anyway, so a user who was

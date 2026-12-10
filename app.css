@@ -2216,3 +2216,41 @@ a.button-outline {
 .recent-search:last-child {
   border-bottom: 0;
 }
+
+/* ---------- payment links ---------- */
+
+.pay-actions {
+  margin-top: 0;
+}
+
+.pay-filters {
+  margin: 12px 0 2px;
+}
+
+.pay-mobile {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 10px;
+}
+
+.pay-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.pay-url {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 13px;
+  word-break: break-all;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.pay-done-title {
+  text-align: center;
+}
