@@ -4695,16 +4695,20 @@ async function renderDealOwners(token, params) {
 async function bookingFormBox(deal, token) {
   const box = document.getElementById("booking-form-box");
   let status;
-  let file = null;
-  let fileUrl = null;
+  // the booking form first, then the files generated with it (Oman: the KYC form)
+  let files = [];
+  let fileUrls = [];
   let note = "";
 
   function draw() {
     const gaps = (status.gaps || [])
       .map((line) => `<li>${esc(line)}</li>`)
       .join("");
+    const others = status.otherFiles || [];
+    const formNames = ["Booking Form", ...others.map((other) => other.label)];
+    const allNames = formNames.join(" and ");
     const canShare = Boolean(
-      file && navigator.canShare && navigator.canShare({ files: [file] })
+      files.length && navigator.canShare && navigator.canShare({ files })
     );
     box.innerHTML = `
       <div class="card form">
@@ -4727,22 +4731,26 @@ async function bookingFormBox(deal, token) {
             : ""
         }
         ${
-          file
-            ? `<div class="file-row">
-                 <div class="file-text"><b>${esc(status.fileTitle)}</b><span>${sizeText(file.size)}</span></div>
-                 <a class="file-link" href="${fileUrl}" target="_blank" rel="noopener">Open</a>
-                 <a class="file-link" href="${fileUrl}" download="${esc(file.name)}">Save</a>
-               </div>
+          files.length
+            ? `${files
+                .map(
+                  (file, index) => `<div class="file-row">
+                 <div class="file-text"><b>${esc(file.name.replace(/\.pdf$/, ""))}</b><span>${sizeText(file.size)}</span></div>
+                 <a class="file-link" href="${fileUrls[index]}" target="_blank" rel="noopener">Open</a>
+                 <a class="file-link" href="${fileUrls[index]}" download="${esc(file.name)}">Save</a>
+               </div>`
+                )
+                .join("")}
                ${canShare ? `<button type="button" class="button-primary" id="form-share">Share (WhatsApp, Email…)</button>` : ""}`
             : status.fileVersionId
-              ? `<button type="button" class="button-outline" id="form-get">Open the Booking Form</button>`
+              ? `<button type="button" class="button-outline" id="form-get">Open the ${esc(allNames)}</button>`
               : ""
         }
         <div id="form-box-status">${note}</div>
         ${
           status.canGenerate
             ? `<button type="button" class="${status.fileVersionId ? "button-outline" : "button-primary"}" id="form-generate">${status.fileVersionId ? "Generate Again" : "Generate Booking Form"}</button>
-               ${status.fileVersionId ? `<p class="muted">Generating again replaces the previous booking form.</p>` : ""}`
+               ${status.fileVersionId ? `<p class="muted">Generating again replaces the previous ${esc(allNames.toLowerCase().replace("kyc", "KYC"))}.</p>` : ""}`
             : ""
         }
       </div>`;
@@ -4764,20 +4772,26 @@ async function bookingFormBox(deal, token) {
       }
     };
     const fetchFile = async () => {
-      if (fileUrl) {
-        URL.revokeObjectURL(fileUrl);
+      fileUrls.forEach((url) => URL.revokeObjectURL(url));
+      fileUrls = [];
+      const wanted = [status, ...(status.otherFiles || [])];
+      const fetched = [];
+      for (const one of wanted) {
+        fetched.push(
+          await downloadFile(
+            one.fileVersionId,
+            one.fileTitle + ".pdf",
+            "application/pdf"
+          )
+        );
       }
-      file = await downloadFile(
-        status.fileVersionId,
-        status.fileTitle + ".pdf",
-        "application/pdf"
-      );
-      fileUrl = URL.createObjectURL(file);
+      files = fetched;
+      fileUrls = files.map((file) => URL.createObjectURL(file));
     };
     const get1 = document.getElementById("form-get");
     if (get1) {
       get1.addEventListener("click", async () => {
-        busy("Getting the booking form…");
+        busy(`Getting the ${allNames}…`);
         try {
           await fetchFile();
           note = "";
@@ -4793,7 +4807,7 @@ async function bookingFormBox(deal, token) {
     if (share) {
       share.addEventListener("click", async () => {
         try {
-          await navigator.share({ files: [file], title: "Booking Form" });
+          await navigator.share({ files, title: allNames });
         } catch (e) {
           // the user closed the share sheet
         }
@@ -4809,17 +4823,21 @@ async function bookingFormBox(deal, token) {
           status = await post("deals/bookingform/generate", {
             dealId: deal.id
           });
-          file = null;
+          files = [];
           await fetchFile();
           note = "";
-          toast("Booking form ready.");
+          toast(
+            files.length > 1
+              ? "Booking form and KYC form ready."
+              : "Booking form ready."
+          );
           if (token === renderToken) {
             draw();
           }
         } catch (error) {
           try {
             status = await get("deals/bookingform", { id: deal.id });
-            file = null;
+            files = [];
           } catch (e) {
             // keep what is on the screen
           }
