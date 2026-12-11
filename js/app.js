@@ -4888,6 +4888,58 @@ function clientRow(client, onBoard) {
     </article>`;
 }
 
+/**
+ * The country filter of the Clients screen. A client belongs to a country by its country field
+ * or by the dial code of its mobile / phone number; Salesforce decides, the app only asks.
+ * The box is drawn at once with the chosen country and filled with every country when the
+ * list of countries arrives.
+ */
+function countrySelect(country) {
+  return `<select class="select" id="client-country" aria-label="Country">
+      <option value="">All countries</option>
+      ${country ? `<option value="${esc(country)}" selected>${esc(country)}</option>` : ""}
+    </select>`;
+}
+
+function wireCountrySelect(country, token, onPick) {
+  const select = document.getElementById("client-country");
+  if (!select) {
+    return;
+  }
+  select.addEventListener("change", () => onPick(select.value));
+  (async () => {
+    try {
+      if (!clientOptions) {
+        clientOptions = await get("clients/options");
+      }
+    } catch (error) {
+      return; // the box keeps "All countries" and the chosen country
+    }
+    if (token !== renderToken || !select.isConnected) {
+      return;
+    }
+    select.innerHTML =
+      `<option value="">All countries</option>` +
+      (clientOptions.countries || [])
+        .map(
+          (c) =>
+            `<option value="${esc(c.label)}"${c.label === country ? " selected" : ""}>${esc(c.label)}</option>`
+        )
+        .join("");
+  })();
+}
+
+/** The filters of the Clients screen as route parameters, empty ones left out. */
+function clientFilters(filters) {
+  const kept = {};
+  Object.keys(filters).forEach((key) => {
+    if (filters[key] && filters[key] !== "all") {
+      kept[key] = filters[key];
+    }
+  });
+  return kept;
+}
+
 /** A client on the board: the column tells Individual or Company. */
 function clientCard(client) {
   return clientRow(client, true);
@@ -4896,8 +4948,13 @@ function clientCard(client) {
 /** The clients as a board: Individuals and Companies side by side. */
 async function renderClientsBoard(token, params) {
   const search = params.get("search") || "";
+  const country = params.get("country") || "";
   shell("Clients", loading(), "clients");
-  const board = await get("clients/board", { search, pageSize: BOARD_PAGE });
+  const board = await get("clients/board", {
+    search,
+    country,
+    pageSize: BOARD_PAGE
+  });
   if (token !== renderToken) {
     return;
   }
@@ -4906,6 +4963,7 @@ async function renderClientsBoard(token, params) {
   screen.classList.add("screen-wide");
   screen.innerHTML = `
     ${dealsTop(null, "board")}
+    ${countrySelect(country)}
     <input class="search" id="search" type="search" placeholder="Search name, phone, email, passport" value="${esc(search)}" />
     ${boardJump(columns)}
     <div class="board" id="board">${columns
@@ -4913,22 +4971,34 @@ async function renderClientsBoard(token, params) {
         boardColumn(c, {
           card: clientCard,
           tone: (column) => "client-col-" + column.key,
-          empty: search ? "No clients match this search" : "No clients here"
+          empty: search || country ? "No clients match" : "No clients here"
         })
       )
       .join("")}</div>
     <a class="fab" href="#/client-new" aria-label="Add client">+ Add Client</a>`;
   wireViewSwitch(CLIENTS_VIEW_KEY);
+  wireCountrySelect(country, token, (picked) =>
+    go("clients", clientFilters({ search, country: picked }))
+  );
   document
     .getElementById("search")
     .addEventListener("change", (event) =>
-      go("clients", { search: event.target.value.trim() })
+      go(
+        "clients",
+        clientFilters({ search: event.target.value.trim(), country })
+      )
     );
   const boardEl = document.getElementById("board");
   openOnTap(boardEl);
   sizeBoard();
   wireBoard(boardEl, columns, token, clientCard, (key, offset) =>
-    get("clients", { kind: key, search, pageSize: BOARD_PAGE, offset })
+    get("clients", {
+      kind: key,
+      search,
+      country,
+      pageSize: BOARD_PAGE,
+      offset
+    })
   );
 }
 
@@ -4938,9 +5008,11 @@ function renderClients(token, params) {
   }
   const kind = params.get("kind") || "all";
   const search = params.get("search") || "";
+  const country = params.get("country") || "";
   shell(
     "Clients",
     `${dealsTop(null, "list")}${chips(CLIENT_KINDS, kind, "kind")}
+     ${countrySelect(country)}
      <input class="search" id="search" type="search" placeholder="Search name, phone, email, passport" value="${esc(search)}" />
      <div class="list" id="list"></div>
      <a class="fab" href="#/client-new" aria-label="Add client">+ Add Client</a>`,
@@ -4951,21 +5023,31 @@ function renderClients(token, params) {
     .querySelectorAll("[data-kind]")
     .forEach((button) =>
       button.addEventListener("click", () =>
-        go("clients", { kind: button.dataset.kind, search })
+        go(
+          "clients",
+          clientFilters({ kind: button.dataset.kind, search, country })
+        )
       )
     );
+  wireCountrySelect(country, token, (picked) =>
+    go("clients", clientFilters({ kind, search, country: picked }))
+  );
   document
     .getElementById("search")
     .addEventListener("change", (event) =>
-      go("clients", { kind, search: event.target.value.trim() })
+      go(
+        "clients",
+        clientFilters({ kind, search: event.target.value.trim(), country })
+      )
     );
   openOnTap(document.getElementById("list"));
   infiniteList(
     document.getElementById("list"),
-    (offset) => get("clients", { kind, search, pageSize: PAGE_SIZE, offset }),
+    (offset) =>
+      get("clients", { kind, search, country, pageSize: PAGE_SIZE, offset }),
     (client) => clientRow(client),
-    search
-      ? "No clients match this search."
+    search || country
+      ? "No clients match."
       : "No clients yet. Tap Add Client to create one.",
     token
   );
