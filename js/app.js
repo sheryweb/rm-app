@@ -632,10 +632,11 @@ async function renderHome(token) {
   shell("My Dashboard", loading(), "home");
   // the approvals count must never stop the dashboard from showing
   // nor may the user's own requests
-  const [data, waiting, mine] = await Promise.all([
+  const [data, waiting, mine, followUps] = await Promise.all([
     get("dashboard"),
     get("approvals").catch(() => null),
-    get("requests/mine").catch(() => [])
+    get("requests/mine").catch(() => []),
+    get("followups").catch(() => [])
   ]);
   if (token !== renderToken) {
     return;
@@ -773,6 +774,9 @@ async function renderHome(token) {
 
     <h3 class="section-title">My Day</h3>
     <div class="tiles">${tiles || emptyBox("Nothing needs attention.")}</div>
+    ${followUpSection(followUps)}`;
+  wireFollowUps(document.getElementById("follow-ups"));
+  document.getElementById("screen").innerHTML += `
 
     ${
       myRequests.length
@@ -865,7 +869,7 @@ function leadActions(lead) {
 
 function leadRow(lead) {
   return `
-    <article class="row" data-lead-row="${esc(lead.id)}">
+    <article class="row is-link" data-lead-row="${esc(lead.id)}" data-open="#/lead?id=${esc(lead.id)}">
       <div class="row-head">
         <h4>${esc(lead.name)}</h4>
         <span class="pill${lead.closed ? " pill-muted" : ""}">${esc(lead.status)}</span>
@@ -882,7 +886,7 @@ function leadRow(lead) {
 function leadCard(lead) {
   const flags = leadFlags(lead);
   return `
-    <article class="row board-card" data-lead-row="${esc(lead.id)}">
+    <article class="row board-card is-link" data-lead-row="${esc(lead.id)}" data-open="#/lead?id=${esc(lead.id)}">
       <h4>${esc(lead.name)}</h4>
       <p class="muted">${esc([lead.project, lead.source].filter(Boolean).join(" · "))}</p>
       <p class="muted">Assigned ${esc(shortDate(lead.assignedDate))} · ${days(lead.daysSinceAssigned)} ago</p>
@@ -891,6 +895,208 @@ function leadCard(lead) {
       ${lead.nextAction ? `<p class="next">${esc(lead.nextAction)}</p>` : ""}
       ${leadActions(lead)}
     </article>`;
+}
+
+function followUpHref(task) {
+  if (task.relatedKind === "lead" && task.relatedId) {
+    return "#/lead?id=" + task.relatedId;
+  }
+  if (task.relatedKind === "contact" && task.relatedId) {
+    return "#/contact?id=" + task.relatedId;
+  }
+  return "";
+}
+
+function followUpSection(tasks) {
+  const rows = tasks || [];
+  if (!rows.length) {
+    return "";
+  }
+  return `
+    <h3 class="section-title">Follow-ups due</h3>
+    <div class="list" id="follow-ups">${rows.map(followUpRow).join("")}</div>`;
+}
+
+function followUpRow(task) {
+  const href = followUpHref(task);
+  return `
+    <article class="row${href ? " is-link" : ""}"${href ? ` data-open="${esc(href)}"` : ""}>
+      <div class="row-head">
+        <h4>${esc(task.subject)}</h4>
+        <span class="pill${task.overdue ? " pill-urgent" : " pill-warn"}">${
+          task.overdue ? "Overdue" : "Today"
+        }</span>
+      </div>
+      <p class="muted">${esc(task.relatedName || "")}${
+        task.dueDate ? " · " + esc(shortDate(task.dueDate)) : ""
+      }</p>
+      <div class="actions">
+        <button type="button" class="action" data-follow-done="${esc(task.id)}">Done</button>
+      </div>
+    </article>`;
+}
+
+function wireFollowUps(container) {
+  if (!container) {
+    return;
+  }
+  openOnTap(container);
+  container.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-follow-done]");
+    if (!button) {
+      return;
+    }
+    button.disabled = true;
+    try {
+      await post("followups/done", { taskId: button.dataset.followDone });
+      const row = button.closest(".row");
+      if (row) {
+        row.remove();
+      }
+      if (!container.querySelector(".row")) {
+        const heading = container.previousElementSibling;
+        container.remove();
+        if (heading && heading.classList.contains("section-title")) {
+          heading.remove();
+        }
+      }
+    } catch (error) {
+      button.disabled = false;
+      handleError(error);
+    }
+  });
+}
+
+async function renderLead(token, params) {
+  const from = params.get("from") || "";
+  const back = from === "home" ? "#/home" : "#/leads";
+  shell("Lead", loading(), "leads", { back });
+  const lead = await get("leads/detail", { id: params.get("id") });
+  if (token !== renderToken) {
+    return;
+  }
+  if (lead.converted && lead.clientId) {
+    location.hash = "#/client?id=" + lead.clientId;
+    return;
+  }
+  const { record, layout } = await recordWithLayout(lead.id);
+  if (token !== renderToken) {
+    return;
+  }
+  const number = lead.phone;
+  document.getElementById("screen").innerHTML = `
+    <div class="card">
+      <div class="row-head">
+        <h2 class="detail-title">${esc(lead.name)}</h2>
+        <span class="pill">${esc(lead.status)}</span>
+      </div>
+      ${lead.company ? `<p class="muted">${esc(lead.company)}</p>` : ""}
+      <div class="actions lead-actions">
+        ${number ? `<a class="action" href="tel:${esc(number)}">Call</a>` : ""}
+        ${
+          number
+            ? `<a class="action" href="https://wa.me/${esc(String(number).replace(/[^0-9]/g, ""))}" target="_blank" rel="noopener">WhatsApp</a>`
+            : ""
+        }
+        ${lead.email ? `<a class="action" href="mailto:${esc(lead.email)}">Email</a>` : ""}
+        <button type="button" class="action action-status" data-lead-status="${esc(lead.id)}" data-lead-name="${esc(lead.name)}">Update Status</button>
+      </div>
+    </div>
+    ${
+      (lead.tasks || []).length
+        ? `<div class="card"><h2 class="form-title">Open follow-ups</h2>${lead.tasks
+            .map(
+              (task) =>
+                `<p class="kv"><span>${esc(task.subject)}</span><b>${esc(
+                  task.dueDate ? shortDate(task.dueDate) : "No date"
+                )}</b></p>`
+            )
+            .join("")}</div>`
+        : ""
+    }
+    ${layoutSections(record, layout, (section) =>
+      "#/edit?id=" + lead.id + "&s=" + section.id + "&from=lead"
+    )}
+    <button type="button" class="button-primary" id="lead-convert">Convert to Client</button>
+    <p class="muted">Convert creates the client in Salesforce. A deal is made later by booking a unit.</p>`;
+  wireLeadStatus(document.getElementById("screen"), () => render());
+  document.getElementById("lead-convert").addEventListener("click", () => {
+    convertLead(lead);
+  });
+}
+
+function convertLead(lead) {
+  closeSheet();
+  const backdrop = document.createElement("div");
+  backdrop.className = "sheet-backdrop";
+  backdrop.innerHTML = `
+    <div class="sheet" role="dialog" aria-modal="true">
+      <h2>Convert ${esc(lead.name)}?</h2>
+      <p>This creates the client in Salesforce, the same way Convert does on the lead page. No deal is created.</p>
+      <button type="button" class="button-primary" id="lead-convert-yes">Convert</button>
+      <button type="button" class="button-outline" id="lead-convert-no">Cancel</button>
+    </div>`;
+  document.body.appendChild(backdrop);
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop || event.target.id === "lead-convert-no") {
+      closeSheet();
+    }
+  });
+  backdrop.querySelector("#lead-convert-yes").addEventListener("click", async () => {
+    const button = backdrop.querySelector("#lead-convert-yes");
+    button.disabled = true;
+    try {
+      const done = await post("leads/convert", { leadId: lead.id });
+      closeSheet();
+      location.hash = "#/client?id=" + done.clientId;
+    } catch (error) {
+      button.disabled = false;
+      handleError(error);
+    }
+  });
+}
+
+async function paymentPlanBox(deal, token) {
+  const box = document.getElementById("payment-plan-box");
+  if (!box) {
+    return;
+  }
+  box.innerHTML = `<div class="card">${loading()}</div>`;
+  try {
+    const plan = await get("deals/paymentplan", { id: deal.id });
+    if (token !== renderToken) {
+      return;
+    }
+    const lines = plan.lines || [];
+    if (!lines.length) {
+      box.innerHTML = `<div class="card"><h2 class="form-title">Payment plan</h2><p class="muted">This unit has no instalments yet.</p></div>`;
+      return;
+    }
+    box.innerHTML = `
+      <div class="card">
+        <h2 class="form-title">Payment plan</h2>
+        ${lines
+          .map(
+            (line) => `
+          <p class="kv">
+            <span>${esc(line.name)}${line.dueDate ? "<br /><small>" + esc(shortDate(line.dueDate)) + "</small>" : ""}</span>
+            <b>${esc(line.amount == null ? "—" : money(line.amount, plan.currencyCode))}<br /><small>${esc(
+              line.status || ""
+            )}${
+              line.remaining
+                ? " · left " + esc(money(line.remaining, plan.currencyCode))
+                : ""
+            }</small></b>
+          </p>`
+          )
+          .join("")}
+      </div>`;
+  } catch (error) {
+    if (token !== renderToken) {
+      return;
+    }
+    box.innerHTML = errorBox(error.message);
+  }
 }
 
 // ------------------------------------------------------- lead status change
@@ -1139,6 +1345,7 @@ async function renderTeamLeads(token, params) {
   const current = { scope: "team", owner, status, search };
   wireTeamList("leads", current);
   wireLeadsViewSwitch(params);
+  openOnTap(document.getElementById("list"));
   wireLeadStatus(document.getElementById("list"), showLeadStatus);
   document
     .getElementById("team-status")
@@ -2024,6 +2231,7 @@ function renderLeads(token, params) {
   );
   wireTeamList("leads", null);
   wireLeadsViewSwitch(params);
+  openOnTap(document.getElementById("list"));
   wireLeadStatus(document.getElementById("list"), showLeadStatus);
   root
     .querySelectorAll("[data-bucket]")
@@ -2475,6 +2683,7 @@ async function renderLeadsBoard(token, params) {
   wireLeadsViewSwitch(params);
 
   const boardEl = document.getElementById("board");
+  openOnTap(boardEl);
   sizeBoard();
   const wired = wireBoard(boardEl, columns, token, leadCard, (key, offset) => {
     const query = { status: key, search, pageSize: BOARD_PAGE, offset };
@@ -3101,6 +3310,7 @@ async function renderDeal(token, params) {
       ${field("Created", shortDate(deal.createdDate))}
     </div>
     <div id="buyers-box"></div>
+    <div id="payment-plan-box"></div>
     <div id="booking-form-box"></div>
     ${
       ["New", "Cancelled", "Transferred"].includes(deal.stage)
@@ -3128,6 +3338,7 @@ async function renderDeal(token, params) {
         : ""
     }`;
   buyersBox(deal, token);
+  paymentPlanBox(deal, token);
   bookingFormBox(deal, token);
   requestsBox(deal, token);
 }
@@ -5449,7 +5660,8 @@ async function renderEdit(token, params) {
     "ui-api/records/" + id + "?layoutTypes=Full&modes=Edit"
   );
   const kit = await editKit(record.apiName, record.recordTypeId);
-  if (!clientOptions) {
+  const isLead = record.apiName === "Lead";
+  if (!isLead && !clientOptions) {
     clientOptions = await get("clients/options");
   }
   if (token !== renderToken) {
@@ -5457,10 +5669,12 @@ async function renderEdit(token, params) {
   }
   const isContact = record.apiName === "Contact";
   const isCompany =
-    !isContact && recordTypeName(kit, record.recordTypeId) === "Company";
-  const detail = isContact
-    ? "#/contact?id=" + id + (clientId ? "&client=" + clientId : "")
-    : "#/client?id=" + id;
+    !isContact && !isLead && recordTypeName(kit, record.recordTypeId) === "Company";
+  const detail = isLead
+    ? "#/lead?id=" + id
+    : isContact
+      ? "#/contact?id=" + id + (clientId ? "&client=" + clientId : "")
+      : "#/client?id=" + id;
   const steps = kit.layout.sections
     .map((section) => ({ section, parts: editableParts(kit, section, false) }))
     .filter((step) => step.parts.length);
@@ -5491,7 +5705,7 @@ async function renderEdit(token, params) {
   shell(
     wizard ? (isContact ? "Add Contact" : "Add Client") : "Edit",
     "",
-    "clients",
+    isLead ? "leads" : "clients",
     { back: detail }
   );
   document.getElementById("screen").innerHTML = `
@@ -5512,7 +5726,9 @@ async function renderEdit(token, params) {
   const form = document.getElementById("edit-form");
   const status = document.getElementById("form-status");
   const saveButton = document.getElementById("edit-save");
-  applyConditions(form, clientOptions.conditions);
+  if (!isLead) {
+    applyConditions(form, clientOptions.conditions);
+  }
 
   function onward() {
     if (!wizard) {
@@ -8248,6 +8464,8 @@ async function render() {
       renderSearch(token, params);
     } else if (path === "leads") {
       await renderLeads(token, params);
+    } else if (path === "lead") {
+      await renderLead(token, params);
     } else if (path === "deals") {
       await renderDeals(token, params);
     } else if (path === "units") {
