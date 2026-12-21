@@ -1014,8 +1014,10 @@ async function renderLead(token, params) {
             .join("")}</div>`
         : ""
     }
-    ${layoutSections(record, layout, (section) =>
-      "#/edit?id=" + lead.id + "&s=" + section.id + "&from=lead"
+    ${layoutSections(
+      record,
+      layout,
+      (section) => "#/edit?id=" + lead.id + "&s=" + section.id + "&from=lead"
     )}
     <button type="button" class="button-primary" id="lead-convert">Convert to Client</button>
     <p class="muted">Convert creates the client in Salesforce. A deal is made later by booking a unit.</p>`;
@@ -1042,18 +1044,20 @@ function convertLead(lead) {
       closeSheet();
     }
   });
-  backdrop.querySelector("#lead-convert-yes").addEventListener("click", async () => {
-    const button = backdrop.querySelector("#lead-convert-yes");
-    button.disabled = true;
-    try {
-      const done = await post("leads/convert", { leadId: lead.id });
-      closeSheet();
-      location.hash = "#/client?id=" + done.clientId;
-    } catch (error) {
-      button.disabled = false;
-      handleError(error);
-    }
-  });
+  backdrop
+    .querySelector("#lead-convert-yes")
+    .addEventListener("click", async () => {
+      const button = backdrop.querySelector("#lead-convert-yes");
+      button.disabled = true;
+      try {
+        const done = await post("leads/convert", { leadId: lead.id });
+        closeSheet();
+        location.hash = "#/client?id=" + done.clientId;
+      } catch (error) {
+        button.disabled = false;
+        handleError(error);
+      }
+    });
 }
 
 async function paymentPlanBox(deal, token) {
@@ -5669,7 +5673,9 @@ async function renderEdit(token, params) {
   }
   const isContact = record.apiName === "Contact";
   const isCompany =
-    !isContact && !isLead && recordTypeName(kit, record.recordTypeId) === "Company";
+    !isContact &&
+    !isLead &&
+    recordTypeName(kit, record.recordTypeId) === "Company";
   const detail = isLead
     ? "#/lead?id=" + id
     : isContact
