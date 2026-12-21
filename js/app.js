@@ -7925,20 +7925,54 @@ async function renderUsers(token, params) {
       const active = button.dataset.active === "true";
       const name = button.dataset.userName;
       const verb = active ? "Deactivate" : "Activate";
-      if (!window.confirm(verb + " " + name + "?")) {
-        return;
-      }
+      confirmUserActiveChange(verb, name, async (sendNotification) => {
+        button.disabled = true;
+        try {
+          await post("users/active", {
+            userId: button.dataset.userId,
+            active: !active,
+            sendNotification
+          });
+          await renderUsers(token, params);
+        } catch (error) {
+          button.disabled = false;
+          handleError(error);
+        }
+      });
+    });
+}
+
+/** Confirmation sheet: the notification switch is on unless the user turns it off. */
+function confirmUserActiveChange(verb, name, onConfirm) {
+  closeSheet();
+  const backdrop = document.createElement("div");
+  backdrop.className = "sheet-backdrop";
+  backdrop.innerHTML = `
+    <div class="sheet" role="dialog" aria-modal="true">
+      <h2>${esc(verb)} ${esc(name)}?</h2>
+      <label class="check-line">
+        <input type="checkbox" id="user-send-notification" checked />
+        Send notification
+      </label>
+      <button type="button" class="button-primary" id="user-active-yes">${esc(verb)}</button>
+      <button type="button" class="button-outline" id="user-active-no">Cancel</button>
+    </div>`;
+  document.body.appendChild(backdrop);
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop || event.target.id === "user-active-no") {
+      closeSheet();
+    }
+  });
+  backdrop
+    .querySelector("#user-active-yes")
+    .addEventListener("click", async () => {
+      const sendNotification = backdrop.querySelector(
+        "#user-send-notification"
+      ).checked;
+      const button = backdrop.querySelector("#user-active-yes");
       button.disabled = true;
-      try {
-        await post("users/active", {
-          userId: button.dataset.userId,
-          active: !active
-        });
-        await renderUsers(token, params);
-      } catch (error) {
-        button.disabled = false;
-        handleError(error);
-      }
+      closeSheet();
+      await onConfirm(sendNotification);
     });
 }
 
