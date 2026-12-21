@@ -7655,6 +7655,89 @@ function showPaymentLinkDone(result) {
   window.scrollTo(0, 0);
 }
 
+// ----------------------------------------------------------------------- users
+
+function canManageUsers() {
+  return Boolean(me && me.canManageUsers);
+}
+
+/** RM App Activate and Deactivate Users only: find a user and turn their Salesforce login on or off. */
+async function renderUsers(token, params) {
+  if (!canManageUsers()) {
+    shell(
+      "Users",
+      `<p class="muted">This screen is not available for your login.</p>`,
+      "",
+      {
+        back: "#/me"
+      }
+    );
+    return;
+  }
+  const search = params.get("search") || "";
+  shell("Users", loading(), "", { back: "#/me" });
+  const page = await get("users", { search, pageSize: PAGE_SIZE });
+  if (token !== renderToken) {
+    return;
+  }
+  document.getElementById("screen").innerHTML = `
+    <input class="search" id="user-search" type="search" placeholder="Search name, username or email" value="${esc(search)}" />
+    <div class="list" id="user-list">
+      ${
+        page.rows.length
+          ? page.rows.map(userRow).join("")
+          : `<p class="muted">No users match that search.</p>`
+      }
+    </div>`;
+  const box = document.getElementById("user-search");
+  box.addEventListener("change", () => {
+    go("users", { search: box.value.trim() });
+  });
+  document
+    .getElementById("user-list")
+    .addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-user-id]");
+      if (!button) {
+        return;
+      }
+      const active = button.dataset.active === "true";
+      const name = button.dataset.userName;
+      const verb = active ? "Deactivate" : "Activate";
+      if (!window.confirm(verb + " " + name + "?")) {
+        return;
+      }
+      button.disabled = true;
+      try {
+        await post("users/active", {
+          userId: button.dataset.userId,
+          active: !active
+        });
+        await renderUsers(token, params);
+      } catch (error) {
+        button.disabled = false;
+        handleError(error);
+      }
+    });
+}
+
+function userRow(user) {
+  const action = user.isSelf
+    ? `<p class="muted">This is your login.</p>`
+    : `<button type="button" class="button-outline" data-user-id="${esc(user.id)}" data-user-name="${esc(user.name)}" data-active="${user.active ? "true" : "false"}">${
+        user.active ? "Deactivate" : "Activate"
+      }</button>`;
+  return `
+    <article class="row">
+      <div class="row-head">
+        <h4>${esc(user.name)}</h4>
+        <span class="pill">${user.active ? "Active" : "Inactive"}</span>
+      </div>
+      <p class="muted">${esc(user.username)}</p>
+      <p class="muted">${esc(user.profile || "")}${user.email ? " · " + esc(user.email) : ""}</p>
+      ${action}
+    </article>`;
+}
+
 // ----------------------------------------------------------------------- me
 
 function renderMe() {
@@ -7677,6 +7760,11 @@ function renderMe() {
      ${
        canGeneratePaymentLinks()
          ? `<a class="button-outline button-link below" href="#/payment-links">Payment Links</a>`
+         : ""
+     }
+     ${
+       canManageUsers()
+         ? `<a class="button-outline button-link below" href="#/users">Users</a>`
          : ""
      }
      <a class="button-outline button-link below" href="#/feedback">Send Feedback</a>
@@ -8214,6 +8302,8 @@ async function render() {
       renderPaymentLinks(token, params);
     } else if (path === "payment-link-new") {
       await renderPaymentLinkNew(token);
+    } else if (path === "users") {
+      await renderUsers(token, params);
     } else if (path === "me") {
       renderMe();
       // these two screens load nothing themselves: ask Salesforce anyway, so a user who was
