@@ -764,6 +764,13 @@ async function renderHome(token) {
       <a class="button-outline button-link" href="#/client-new">Add Client</a>
     </div>
     ${
+      canCreateEoi()
+        ? `<div class="quick-actions pay-actions">
+             <a class="button-outline button-link" href="#/eoi-new">New EOI</a>
+           </div>`
+        : ""
+    }
+    ${
       canGeneratePaymentLinks()
         ? `<div class="quick-actions pay-actions">
              <a class="button-outline button-link" href="#/payment-link-new">New Payment Link</a>
@@ -2655,6 +2662,11 @@ async function renderDealsBoard(token, params) {
   screen.innerHTML = `
     ${dealsTop(team ? "team" : "mine", "board")}
     ${team ? memberSelect(teamInfoNow, owner) : ""}
+    ${
+      !team && canCreateEoi()
+        ? `<a class="button-primary button-link" href="#/eoi-new">New EOI</a>`
+        : ""
+    }
     <input class="search" id="search" type="search" placeholder="Search client or unit" value="${esc(search)}" />
     <div class="board-jump">${chips(
       columns.map((c) => ({ key: c.key, label: c.label, count: c.count || 0 })),
@@ -2839,7 +2851,9 @@ function renderDeals(token, params) {
   const search = params.get("search") || "";
   shell(
     "My Deals",
-    `${dealsTop("mine", "list")}${chips(DEAL_STEPS, step, "step")}
+    `${dealsTop("mine", "list")}
+     ${canCreateEoi() ? `<a class="button-primary button-link" href="#/eoi-new">New EOI</a>` : ""}
+     ${chips(DEAL_STEPS, step, "step")}
      <input class="search" id="search" type="search" placeholder="Search client or unit" value="${esc(search)}" />
      <div class="list" id="list"></div>`,
     "deals"
@@ -3380,6 +3394,804 @@ async function renderUnits(token, params) {
   );
 }
 
+// ------------------------------------------------------------- new EOI
+// The app's version of Salesforce New EOI: the same questions and the same save.
+
+let eoiNew = null;
+let eoiOptions = null;
+
+function blankEoiNew() {
+  const today = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return {
+    step: "kind",
+    buyerKind: "client",
+    rmId: "",
+    buyerName: "",
+    buyerNationality: "",
+    buyerUaeResident: "",
+    buyerPassport: "",
+    jointEnabled: false,
+    jointName: "",
+    jointNationality: "",
+    jointUaeResident: "",
+    jointPassport: "",
+    tradeName: "",
+    tradeLicense: "",
+    signatory: "",
+    cityOfIncorporation: "",
+    mobile: "",
+    alternateContact: "",
+    email: "",
+    currentAddress: "",
+    matches: [],
+    matchChecked: false,
+    clientAction: "skip",
+    clientAccountId: "",
+    clientAccountName: "",
+    offerDate: `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`,
+    projectId: "",
+    projectName: "",
+    units: [{ beds: "", description: "" }],
+    depositAmount: "",
+    priceFrom: "",
+    priceTo: "",
+    agencyId: "",
+    agencyName: "",
+    agencySearch: "",
+    agencyResults: [],
+    externalAgency: "",
+    agentName: "",
+    agentMobile: "",
+    agentEmail: "",
+    agentLocation: "",
+    paymentMethod: "",
+    paidBy: "",
+    paymentReference: "",
+    intlEnabled: false,
+    bankBeneficiary: "",
+    bankName: "",
+    bankBranch: "",
+    bankAccountNo: "",
+    bankIban: "",
+    bankSwift: "",
+    intlBeneficiary: "",
+    intlBeneficiaryAddress: "",
+    intlBank: "",
+    intlBankAddress: "",
+    intlBankBranch: "",
+    intlCountry: "",
+    intlAccountNo: "",
+    intlIban: "",
+    intlSwift: "",
+    intlCurrency: "",
+    intlIntermediateBank: "",
+    intlIntermediateSwift: "",
+    intlIntermediateAccount: "",
+    error: ""
+  };
+}
+
+function eoiChoices(values) {
+  return (values || []).map((value) => ({ value, label: value }));
+}
+
+function eoiText(name, label, value, options) {
+  const o = options || {};
+  return `
+    <label class="form-field">
+      <span>${esc(label)}${o.required ? " *" : ""}</span>
+      <input class="search" name="${name}" type="${o.type || "text"}" value="${esc(value || "")}"${
+        o.required ? " required" : ""
+      }${o.inputmode ? ` inputmode="${o.inputmode}"` : ""} autocomplete="off" />
+    </label>`;
+}
+
+function eoiSelect(name, label, choices, value, required) {
+  return `
+    <label class="form-field">
+      <span>${esc(label)}${required ? " *" : ""}</span>
+      <select class="select" name="${name}"${required ? " required" : ""}>
+        <option value="">Select…</option>
+        ${choices
+          .map(
+            (c) =>
+              `<option value="${esc(c.value)}"${c.value === value ? " selected" : ""}>${esc(c.label)}</option>`
+          )
+          .join("")}
+      </select>
+    </label>`;
+}
+
+function readEoiForm(form) {
+  if (!form || !eoiNew) {
+    return;
+  }
+  new FormData(form).forEach((value, key) => {
+    if (key === "jointEnabled" || key === "intlEnabled") {
+      return;
+    }
+    eoiNew[key] = String(value).trim();
+  });
+  const joint = form.querySelector("[name=jointEnabled]");
+  if (joint) {
+    eoiNew.jointEnabled = joint.checked;
+  }
+  const intl = form.querySelector("[name=intlEnabled]");
+  if (intl) {
+    eoiNew.intlEnabled = intl.checked;
+  }
+  form.querySelectorAll("[data-unit-beds]").forEach((select, index) => {
+    if (!eoiNew.units[index]) {
+      eoiNew.units[index] = { beds: "", description: "" };
+    }
+    eoiNew.units[index].beds = select.value;
+  });
+  form.querySelectorAll("[data-unit-desc]").forEach((input, index) => {
+    if (!eoiNew.units[index]) {
+      eoiNew.units[index] = { beds: "", description: "" };
+    }
+    eoiNew.units[index].description = input.value.trim();
+  });
+}
+
+function eoiBuyerHint() {
+  if (eoiOptions && eoiOptions.canPickRm && !eoiNew.rmId) {
+    return "Choose the RM this EOI is raised for.";
+  }
+  if (eoiNew.buyerKind === "company") {
+    if (!eoiNew.tradeName) return "Enter the company's trade name.";
+    if (!eoiNew.tradeLicense) return "Enter the trade licence number.";
+    if (!eoiNew.signatory) return "Enter the authorized signatory.";
+    if (!eoiNew.email) return "Enter the company email.";
+    if (!eoiNew.mobile) return "Enter the company mobile.";
+    if (!eoiNew.cityOfIncorporation) return "Choose the city of incorporation.";
+    return "";
+  }
+  if (!eoiNew.buyerName) return "Enter the buyer name.";
+  if (!eoiNew.buyerPassport) return "Enter the passport number.";
+  if (!eoiNew.email && !eoiNew.mobile) return "Enter the buyer email or mobile.";
+  return "";
+}
+
+function eoiOfferHint() {
+  if (!eoiNew.projectId) return "Choose the project.";
+  if (!eoiNew.units.length) return "Add at least one unit.";
+  if (eoiNew.units.some((unit) => !unit.beds)) {
+    return "Choose the beds for every unit.";
+  }
+  if (!eoiNew.depositAmount || Number(eoiNew.depositAmount) <= 0) {
+    return "Enter the deposit amount.";
+  }
+  if (
+    eoiNew.priceFrom &&
+    eoiNew.priceTo &&
+    Number(eoiNew.priceFrom) > Number(eoiNew.priceTo)
+  ) {
+    return "The price range is inverted.";
+  }
+  return "";
+}
+
+function eoiAgentGiven() {
+  return Boolean(eoiNew.agencyId || eoiNew.externalAgency || eoiNew.agentName);
+}
+
+async function renderEoiNew(token) {
+  shell("New EOI", loading(), "deals", { back: "#/deals" });
+  if (!eoiOptions) {
+    eoiOptions = await get("eoi/options");
+  }
+  if (token !== renderToken) {
+    return;
+  }
+  if (eoiOptions.canCreate === false) {
+    document.getElementById("screen").innerHTML = errorBox(
+      eoiOptions.noCreateMessage || "New EOI is not available for your profile."
+    );
+    return;
+  }
+  if (!eoiNew) {
+    eoiNew = blankEoiNew();
+    if (eoiOptions.standardDeposit) {
+      eoiNew.depositAmount = String(eoiOptions.standardDeposit);
+    }
+  }
+  drawEoiNew(token);
+}
+
+function drawEoiNew(token) {
+  const steps = {
+    kind: eoiKindStep,
+    buyer: eoiBuyerStep,
+    offer: eoiOfferStep,
+    agency: eoiAgencyStep,
+    bank: eoiBankStep,
+    review: eoiReviewStep
+  };
+  document.getElementById("screen").innerHTML = `
+    ${eoiNew.error ? errorBox(eoiNew.error) : ""}
+    ${(steps[eoiNew.step] || eoiKindStep)()}`;
+  bindEoiNew(token);
+}
+
+function eoiKindStep() {
+  return `
+    <div class="card form">
+      <h2 class="form-title">Who is buying?</h2>
+      <p class="muted">The same choice as New EOI in Salesforce.</p>
+      <button type="button" class="button-primary" data-eoi-kind="client">Client</button>
+      <button type="button" class="button-outline below" data-eoi-kind="company">Company</button>
+    </div>`;
+}
+
+function eoiBuyerStep() {
+  const company = eoiNew.buyerKind === "company";
+  const yesNo = eoiChoices(["Yes", "No"]);
+  return `
+    <form class="card form" id="eoi-new-form" novalidate>
+      <h2 class="form-title">${company ? "Company" : "Buyer"}</h2>
+      ${
+        eoiOptions.canPickRm
+          ? eoiSelect(
+              "rmId",
+              "RM",
+              (eoiOptions.rms || []).map((rm) => ({ value: rm.id, label: rm.name })),
+              eoiNew.rmId,
+              true
+            )
+          : ""
+      }
+      ${
+        company
+          ? eoiText("tradeName", "Trade name", eoiNew.tradeName, { required: true }) +
+            eoiText("tradeLicense", "Trade licence number", eoiNew.tradeLicense, {
+              required: true
+            }) +
+            eoiText("signatory", "Authorized signatory", eoiNew.signatory, {
+              required: true
+            }) +
+            eoiSelect(
+              "cityOfIncorporation",
+              "City of incorporation",
+              eoiChoices(eoiOptions.cityOptions),
+              eoiNew.cityOfIncorporation,
+              true
+            )
+          : eoiText("buyerName", "Buyer name", eoiNew.buyerName, { required: true }) +
+            eoiText("buyerNationality", "Nationality", eoiNew.buyerNationality) +
+            eoiSelect(
+              "buyerUaeResident",
+              "UAE resident",
+              yesNo,
+              eoiNew.buyerUaeResident,
+              false
+            ) +
+            eoiText("buyerPassport", "Passport number", eoiNew.buyerPassport, {
+              required: true
+            })
+      }
+      ${eoiText("mobile", "Mobile", eoiNew.mobile, {
+        required: company,
+        type: "tel",
+        inputmode: "tel"
+      })}
+      ${company ? "" : eoiText("alternateContact", "Alternate contact", eoiNew.alternateContact)}
+      ${eoiText("email", "Email", eoiNew.email, {
+        required: company,
+        type: "email",
+        inputmode: "email"
+      })}
+      ${company ? "" : eoiText("currentAddress", "Current address", eoiNew.currentAddress)}
+      ${
+        company
+          ? ""
+          : `<label class="form-field"><span><input type="checkbox" name="jointEnabled"${
+              eoiNew.jointEnabled ? " checked" : ""
+            } /> Joint buyer</span></label>
+            ${
+              eoiNew.jointEnabled
+                ? eoiText("jointName", "Joint buyer name", eoiNew.jointName) +
+                  eoiText("jointNationality", "Joint nationality", eoiNew.jointNationality) +
+                  eoiSelect(
+                    "jointUaeResident",
+                    "Joint UAE resident",
+                    yesNo,
+                    eoiNew.jointUaeResident,
+                    false
+                  ) +
+                  eoiText("jointPassport", "Joint passport number", eoiNew.jointPassport)
+                : ""
+            }`
+      }
+      ${
+        eoiNew.matchChecked
+          ? eoiMatchBox()
+          : ""
+      }
+      <button type="button" class="button-outline" data-eoi-back="kind">Back</button>
+      <button type="button" class="button-primary" data-eoi-next="offer">Continue</button>
+    </form>`;
+}
+
+function eoiMatchBox() {
+  if (!eoiNew.matches.length) {
+    return `<p class="muted">No existing ${
+      eoiNew.buyerKind === "company" ? "company" : "client"
+    } matched this email${eoiNew.buyerKind === "company" ? " or trade licence" : " or passport"}.</p>
+      <label class="form-field"><span><input type="radio" name="clientPick" value="new"${
+        eoiNew.clientAction === "new" ? " checked" : ""
+      } /> Create a new ${eoiNew.buyerKind === "company" ? "company" : "client"} account</span></label>
+      <label class="form-field"><span><input type="radio" name="clientPick" value="skip"${
+        eoiNew.clientAction === "skip" ? " checked" : ""
+      } /> Decide later</span></label>`;
+  }
+  return `
+    <p class="muted">This buyer may already exist.</p>
+    ${eoiNew.matches
+      .map(
+        (match) => `
+        <label class="form-field"><span>
+          <input type="radio" name="clientPick" value="${esc(match.id)}"${
+            eoiNew.clientAccountId === match.id ? " checked" : ""
+          } />
+          Use ${esc(match.name)} · matched on ${esc(match.matchedOn)}
+        </span></label>`
+      )
+      .join("")}
+    <label class="form-field"><span><input type="radio" name="clientPick" value="new"${
+      eoiNew.clientAction === "new" ? " checked" : ""
+    } /> Create a new account anyway</span></label>
+    <label class="form-field"><span><input type="radio" name="clientPick" value="skip"${
+      eoiNew.clientAction === "skip" ? " checked" : ""
+    } /> Decide later</span></label>`;
+}
+
+function eoiOfferStep() {
+  return `
+    <form class="card form" id="eoi-new-form" novalidate>
+      <h2 class="form-title">Offer</h2>
+      ${eoiText("offerDate", "Offer date", eoiNew.offerDate, { type: "date", required: true })}
+      ${eoiSelect(
+        "projectId",
+        "Project",
+        (eoiOptions.projects || []).map((project) => ({
+          value: project.id,
+          label: project.name
+        })),
+        eoiNew.projectId,
+        true
+      )}
+      ${eoiNew.units
+        .map(
+          (unit, index) => `
+          <div class="eoi-unit">
+            ${eoiSelect(
+              "unitBeds" + index,
+              "Unit " + (index + 1) + " beds",
+              eoiChoices(eoiOptions.bedOptions),
+              unit.beds,
+              true
+            ).replace('name="unitBeds' + index + '"', 'data-unit-beds="' + index + '"')}
+            <label class="form-field">
+              <span>Description</span>
+              <input class="search" data-unit-desc="${index}" value="${esc(unit.description || "")}" autocomplete="off" />
+            </label>
+            ${
+              eoiNew.units.length > 1
+                ? `<button type="button" class="button-outline" data-eoi-remove-unit="${index}">Remove unit</button>`
+                : ""
+            }
+          </div>`
+        )
+        .join("")}
+      <button type="button" class="button-outline" id="eoi-add-unit">Add another unit</button>
+      ${eoiText("depositAmount", "Deposit (AED)", eoiNew.depositAmount, {
+        required: true,
+        type: "number",
+        inputmode: "decimal"
+      })}
+      ${eoiText("priceFrom", "Price from (AED)", eoiNew.priceFrom, {
+        type: "number",
+        inputmode: "decimal"
+      })}
+      ${eoiText("priceTo", "Price to (AED)", eoiNew.priceTo, {
+        type: "number",
+        inputmode: "decimal"
+      })}
+      <p class="muted">Payment window ${esc(String(eoiOptions.paymentWindowDays))} days · first installment ${esc(
+        String(eoiOptions.firstInstallmentPercent)
+      )}% · refund window ${esc(String(eoiOptions.refundWindowDays))} days.</p>
+      <button type="button" class="button-outline" data-eoi-back="buyer">Back</button>
+      <button type="button" class="button-primary" data-eoi-next="agency">Continue</button>
+    </form>`;
+}
+
+function eoiAgencyStep() {
+  return `
+    <form class="card form" id="eoi-new-form" novalidate>
+      <h2 class="form-title">Agency</h2>
+      <p class="muted">Leave this blank for a direct buyer.</p>
+      ${
+        eoiNew.agencyId
+          ? `<div class="picked"><span><b>${esc(eoiNew.agencyName)}</b></span>
+               <button type="button" class="picked-clear" id="eoi-agency-clear" aria-label="Change">✕</button></div>`
+          : `<input class="search" id="eoi-agency-search" type="search" placeholder="Search agency" value="${esc(
+              eoiNew.agencySearch
+            )}" autocomplete="off" />
+             <div class="lookup-results">${(eoiNew.agencyResults || [])
+               .map(
+                 (agency) =>
+                   `<button type="button" class="alert-row" data-eoi-agency="${esc(agency.id)}" data-eoi-agency-name="${esc(
+                     agency.name
+                   )}">${esc(agency.name)}</button>`
+               )
+               .join("")}</div>`
+      }
+      ${eoiText("externalAgency", "External agency", eoiNew.externalAgency)}
+      ${eoiText("agentName", "Agent name", eoiNew.agentName)}
+      ${eoiText("agentMobile", "Agent mobile", eoiNew.agentMobile, { type: "tel", inputmode: "tel" })}
+      ${eoiText("agentEmail", "Agent email", eoiNew.agentEmail, { type: "email", inputmode: "email" })}
+      ${
+        eoiAgentGiven()
+          ? eoiSelect(
+              "agentLocation",
+              "Agent location",
+              eoiChoices(eoiOptions.agentLocationOptions),
+              eoiNew.agentLocation,
+              true
+            )
+          : ""
+      }
+      <button type="button" class="button-outline" data-eoi-back="offer">Back</button>
+      <button type="button" class="button-primary" data-eoi-next="bank">Continue</button>
+    </form>`;
+}
+
+function eoiBankStep() {
+  return `
+    <form class="card form" id="eoi-new-form" novalidate>
+      <h2 class="form-title">Payment</h2>
+      ${eoiSelect(
+        "paymentMethod",
+        "Payment method",
+        eoiChoices(eoiOptions.paymentMethodOptions),
+        eoiNew.paymentMethod,
+        true
+      )}
+      ${eoiSelect("paidBy", "Paid by", eoiChoices(eoiOptions.paidByOptions), eoiNew.paidBy, false)}
+      ${eoiText("paymentReference", "Payment reference", eoiNew.paymentReference)}
+      ${eoiText("bankBeneficiary", "Beneficiary", eoiNew.bankBeneficiary)}
+      ${eoiText("bankName", "Bank name", eoiNew.bankName)}
+      ${eoiText("bankBranch", "Branch", eoiNew.bankBranch)}
+      ${eoiText("bankAccountNo", "Account number", eoiNew.bankAccountNo)}
+      ${eoiText("bankIban", "IBAN", eoiNew.bankIban)}
+      ${eoiText("bankSwift", "Swift", eoiNew.bankSwift)}
+      <label class="form-field"><span><input type="checkbox" name="intlEnabled"${
+        eoiNew.intlEnabled ? " checked" : ""
+      } /> International bank details</span></label>
+      ${
+        eoiNew.intlEnabled
+          ? eoiText("intlBeneficiary", "International beneficiary", eoiNew.intlBeneficiary) +
+            eoiText("intlBeneficiaryAddress", "Beneficiary address", eoiNew.intlBeneficiaryAddress) +
+            eoiText("intlBank", "International bank", eoiNew.intlBank) +
+            eoiText("intlBankAddress", "Bank address", eoiNew.intlBankAddress) +
+            eoiText("intlBankBranch", "Bank branch", eoiNew.intlBankBranch) +
+            eoiText("intlCountry", "Country", eoiNew.intlCountry) +
+            eoiText("intlAccountNo", "International account number", eoiNew.intlAccountNo) +
+            eoiText("intlIban", "International IBAN", eoiNew.intlIban) +
+            eoiText("intlSwift", "International Swift", eoiNew.intlSwift) +
+            eoiText("intlCurrency", "Currency", eoiNew.intlCurrency) +
+            eoiText("intlIntermediateBank", "Intermediate bank", eoiNew.intlIntermediateBank) +
+            eoiText("intlIntermediateSwift", "Intermediate Swift", eoiNew.intlIntermediateSwift) +
+            eoiText("intlIntermediateAccount", "Intermediate account", eoiNew.intlIntermediateAccount)
+          : ""
+      }
+      <button type="button" class="button-outline" data-eoi-back="agency">Back</button>
+      <button type="button" class="button-primary" data-eoi-next="review">Continue</button>
+    </form>`;
+}
+
+function eoiReviewStep() {
+  const project = (eoiOptions.projects || []).find((item) => item.id === eoiNew.projectId);
+  const units = eoiNew.units
+    .map((unit) => (unit.description ? unit.beds + " (" + unit.description + ")" : unit.beds))
+    .join("; ");
+  const clientText =
+    eoiNew.clientAction === "existing"
+      ? "Use existing: " + eoiNew.clientAccountName
+      : eoiNew.clientAction === "new"
+        ? "Create a new account"
+        : "Decide later";
+  return `
+    <div class="card">
+      <h2 class="form-title">Review</h2>
+      ${field("Buying as", eoiNew.buyerKind === "company" ? "Company" : "Client")}
+      ${field("Buyer", eoiNew.buyerKind === "company" ? eoiNew.tradeName : eoiNew.buyerName)}
+      ${field("Email", eoiNew.email)}
+      ${field("Mobile", eoiNew.mobile)}
+      ${field("Client account", clientText)}
+      ${field("Project", project ? project.name : eoiNew.projectName)}
+      ${field("Units", units)}
+      ${field("Deposit", eoiNew.depositAmount ? money(Number(eoiNew.depositAmount), "AED") : "")}
+      ${field("Payment method", eoiNew.paymentMethod)}
+      ${field("Agency", eoiNew.agencyName || eoiNew.externalAgency)}
+      ${field("Agent", eoiNew.agentName)}
+    </div>
+    <button type="button" class="button-outline" data-eoi-back="bank">Back</button>
+    <button type="button" class="button-primary" id="eoi-create">Create EOI</button>`;
+}
+
+function bindEoiNew(token) {
+  document.querySelectorAll("[data-eoi-kind]").forEach((button) => {
+    button.addEventListener("click", () => {
+      eoiNew.buyerKind = button.dataset.eoiKind;
+      eoiNew.step = "buyer";
+      eoiNew.error = "";
+      eoiNew.matchChecked = false;
+      drawEoiNew(token);
+    });
+  });
+  document.querySelectorAll("[data-eoi-back]").forEach((button) => {
+    button.addEventListener("click", () => {
+      readEoiForm(document.getElementById("eoi-new-form"));
+      eoiNew.step = button.dataset.eoiBack;
+      eoiNew.error = "";
+      drawEoiNew(token);
+    });
+  });
+  document.querySelectorAll("[data-eoi-next]").forEach((button) => {
+    button.addEventListener("click", () => nextEoiStep(token, button.dataset.eoiNext));
+  });
+  const addUnit = document.getElementById("eoi-add-unit");
+  if (addUnit) {
+    addUnit.addEventListener("click", () => {
+      readEoiForm(document.getElementById("eoi-new-form"));
+      eoiNew.units.push({ beds: "", description: "" });
+      drawEoiNew(token);
+    });
+  }
+  document.querySelectorAll("[data-eoi-remove-unit]").forEach((button) => {
+    button.addEventListener("click", () => {
+      readEoiForm(document.getElementById("eoi-new-form"));
+      eoiNew.units.splice(Number(button.dataset.eoiRemoveUnit), 1);
+      drawEoiNew(token);
+    });
+  });
+  const joint = document.querySelector("[name=jointEnabled]");
+  if (joint) {
+    joint.addEventListener("change", () => {
+      readEoiForm(document.getElementById("eoi-new-form"));
+      drawEoiNew(token);
+    });
+  }
+  const intl = document.querySelector("[name=intlEnabled]");
+  if (intl) {
+    intl.addEventListener("change", () => {
+      readEoiForm(document.getElementById("eoi-new-form"));
+      drawEoiNew(token);
+    });
+  }
+  document.querySelectorAll("[name=clientPick]").forEach((input) => {
+    input.addEventListener("change", () => {
+      if (input.value === "new" || input.value === "skip") {
+        eoiNew.clientAction = input.value;
+        eoiNew.clientAccountId = "";
+        eoiNew.clientAccountName = "";
+      } else {
+        const match = eoiNew.matches.find((item) => item.id === input.value);
+        eoiNew.clientAction = "existing";
+        eoiNew.clientAccountId = input.value;
+        eoiNew.clientAccountName = match ? match.name : "";
+      }
+    });
+  });
+  const agencySearch = document.getElementById("eoi-agency-search");
+  if (agencySearch) {
+    agencySearch.addEventListener(
+      "input",
+      debounce(async () => {
+        readEoiForm(document.getElementById("eoi-new-form"));
+        eoiNew.agencySearch = agencySearch.value.trim();
+        if (eoiNew.agencySearch.length < 2) {
+          eoiNew.agencyResults = [];
+          drawEoiNew(token);
+          return;
+        }
+        try {
+          eoiNew.agencyResults = await get("eoi/agencies", { search: eoiNew.agencySearch });
+          if (token === renderToken) {
+            drawEoiNew(token);
+            const again = document.getElementById("eoi-agency-search");
+            if (again) {
+              again.focus();
+              again.setSelectionRange(again.value.length, again.value.length);
+            }
+          }
+        } catch (error) {
+          if (error instanceof SignedOutError) {
+            handleError(error);
+            return;
+          }
+          eoiNew.error = error.message;
+          drawEoiNew(token);
+        }
+      }, 300)
+    );
+  }
+  document.querySelectorAll("[data-eoi-agency]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      readEoiForm(document.getElementById("eoi-new-form"));
+      eoiNew.agencyId = button.dataset.eoiAgency;
+      eoiNew.agencyName = button.dataset.eoiAgencyName;
+      eoiNew.agencyResults = [];
+      try {
+        const defaults = await get("eoi/agency", { id: eoiNew.agencyId });
+        eoiNew.agentName = defaults.name || "";
+        eoiNew.agentMobile = defaults.mobile || "";
+        eoiNew.agentEmail = defaults.email || "";
+      } catch (error) {
+        if (error instanceof SignedOutError) {
+          handleError(error);
+          return;
+        }
+      }
+      drawEoiNew(token);
+    });
+  });
+  const clearAgency = document.getElementById("eoi-agency-clear");
+  if (clearAgency) {
+    clearAgency.addEventListener("click", () => {
+      readEoiForm(document.getElementById("eoi-new-form"));
+      eoiNew.agencyId = "";
+      eoiNew.agencyName = "";
+      drawEoiNew(token);
+    });
+  }
+  const create = document.getElementById("eoi-create");
+  if (create) {
+    create.addEventListener("click", () => saveEoiNew(token, create));
+  }
+}
+
+async function nextEoiStep(token, next) {
+  readEoiForm(document.getElementById("eoi-new-form"));
+  eoiNew.error = "";
+  if (eoiNew.step === "buyer") {
+    const hint = eoiBuyerHint();
+    if (hint) {
+      eoiNew.error = hint;
+      drawEoiNew(token);
+      return;
+    }
+    if (!eoiNew.matchChecked) {
+      try {
+        eoiNew.matches = await get("eoi/match", {
+          kind: eoiNew.buyerKind,
+          email: eoiNew.email,
+          passport: eoiNew.buyerPassport,
+          tradeLicense: eoiNew.tradeLicense
+        });
+        eoiNew.matchChecked = true;
+        if (!eoiNew.matches.length) {
+          eoiNew.clientAction = "new";
+        }
+        drawEoiNew(token);
+        return;
+      } catch (error) {
+        if (error instanceof SignedOutError) {
+          handleError(error);
+          return;
+        }
+        eoiNew.error = error.message;
+        drawEoiNew(token);
+        return;
+      }
+    }
+  }
+  if (eoiNew.step === "offer") {
+    const hint = eoiOfferHint();
+    if (hint) {
+      eoiNew.error = hint;
+      drawEoiNew(token);
+      return;
+    }
+    const project = (eoiOptions.projects || []).find((item) => item.id === eoiNew.projectId);
+    eoiNew.projectName = project ? project.name : "";
+  }
+  if (eoiNew.step === "agency" && eoiAgentGiven() && !eoiNew.agentLocation) {
+    eoiNew.error = "Pick UAE or Outside UAE — it decides whether a RERA card is required.";
+    drawEoiNew(token);
+    return;
+  }
+  if (eoiNew.step === "bank" && !eoiNew.paymentMethod) {
+    eoiNew.error = "Choose how the deposit will be paid.";
+    drawEoiNew(token);
+    return;
+  }
+  eoiNew.step = next;
+  drawEoiNew(token);
+}
+
+async function saveEoiNew(token, button) {
+  button.disabled = true;
+  eoiNew.error = "";
+  const payload = {
+    rmId: eoiNew.rmId,
+    buyerKind: eoiNew.buyerKind,
+    cityOfIncorporation: eoiNew.cityOfIncorporation,
+    buyerName: eoiNew.buyerName,
+    buyerNationality: eoiNew.buyerNationality,
+    buyerUaeResident: eoiNew.buyerUaeResident,
+    buyerPassport: eoiNew.buyerPassport,
+    jointName: eoiNew.jointEnabled ? eoiNew.jointName : "",
+    jointNationality: eoiNew.jointEnabled ? eoiNew.jointNationality : "",
+    jointUaeResident: eoiNew.jointEnabled ? eoiNew.jointUaeResident : "",
+    jointPassport: eoiNew.jointEnabled ? eoiNew.jointPassport : "",
+    tradeName: eoiNew.tradeName,
+    tradeLicense: eoiNew.tradeLicense,
+    signatory: eoiNew.signatory,
+    mobile: eoiNew.mobile,
+    alternateContact: eoiNew.alternateContact,
+    email: eoiNew.email,
+    currentAddress: eoiNew.currentAddress,
+    clientAction: eoiNew.clientAction,
+    clientAccountId: eoiNew.clientAccountId,
+    offerDate: eoiNew.offerDate,
+    projectId: eoiNew.projectId,
+    unitsJson: JSON.stringify(
+      eoiNew.units.map((unit) => ({ beds: unit.beds, description: unit.description }))
+    ),
+    depositAmount: eoiNew.depositAmount ? Number(eoiNew.depositAmount) : null,
+    priceFrom: eoiNew.priceFrom ? Number(eoiNew.priceFrom) : null,
+    priceTo: eoiNew.priceTo ? Number(eoiNew.priceTo) : null,
+    agencyId: eoiNew.agencyId,
+    externalAgency: eoiNew.externalAgency,
+    agentName: eoiNew.agentName,
+    agentMobile: eoiNew.agentMobile,
+    agentEmail: eoiNew.agentEmail,
+    agentLocation: eoiNew.agentLocation,
+    paymentMethod: eoiNew.paymentMethod,
+    paidBy: eoiNew.paidBy,
+    paymentReference: eoiNew.paymentReference,
+    bankBeneficiary: eoiNew.bankBeneficiary,
+    bankName: eoiNew.bankName,
+    bankBranch: eoiNew.bankBranch,
+    bankAccountNo: eoiNew.bankAccountNo,
+    bankIban: eoiNew.bankIban,
+    bankSwift: eoiNew.bankSwift
+  };
+  if (eoiNew.intlEnabled) {
+    payload.intlBeneficiary = eoiNew.intlBeneficiary;
+    payload.intlBeneficiaryAddress = eoiNew.intlBeneficiaryAddress;
+    payload.intlBank = eoiNew.intlBank;
+    payload.intlBankAddress = eoiNew.intlBankAddress;
+    payload.intlBankBranch = eoiNew.intlBankBranch;
+    payload.intlCountry = eoiNew.intlCountry;
+    payload.intlAccountNo = eoiNew.intlAccountNo;
+    payload.intlIban = eoiNew.intlIban;
+    payload.intlSwift = eoiNew.intlSwift;
+    payload.intlCurrency = eoiNew.intlCurrency;
+    payload.intlIntermediateBank = eoiNew.intlIntermediateBank;
+    payload.intlIntermediateSwift = eoiNew.intlIntermediateSwift;
+    payload.intlIntermediateAccount = eoiNew.intlIntermediateAccount;
+  }
+  try {
+    const saved = await post("eoi/create", payload);
+    eoiNew = null;
+    toast((saved.recordName || "EOI") + " created.");
+    location.hash = "#/eoi?id=" + saved.recordId;
+  } catch (error) {
+    if (error instanceof SignedOutError) {
+      handleError(error);
+      return;
+    }
+    eoiNew.error = error.message;
+    button.disabled = false;
+    drawEoiNew(token);
+  }
+}
+
 // ------------------------------------------------------------- EOI detail
 
 const EOI_MAX_BYTES = 15 * 1024 * 1024;
@@ -3531,7 +4343,9 @@ function bindEoiPdf(token, eoi) {
         "application/pdf"
       );
       const url = URL.createObjectURL(file);
-      const canShare = Boolean(navigator.canShare && navigator.canShare({ files: [file] }));
+      const canShare = Boolean(
+        navigator.canShare && navigator.canShare({ files: [file] })
+      );
       status.innerHTML = `
         <a class="button-outline button-link" href="${url}" target="_blank" rel="noopener">Open the EOI PDF</a>
         ${canShare ? `<button type="button" class="button-primary" id="eoi-pdf-share">Share (WhatsApp, Email…)</button>` : ""}`;
@@ -3590,7 +4404,12 @@ function bindEoiSlots(token, eoi, back) {
         });
         toast("File removed.");
         if (token === renderToken) {
-          await renderEoi(token, new URLSearchParams("id=" + eoi.id + (back === "#/home" ? "&from=home" : "")));
+          await renderEoi(
+            token,
+            new URLSearchParams(
+              "id=" + eoi.id + (back === "#/home" ? "&from=home" : "")
+            )
+          );
         }
       } catch (error) {
         if (error instanceof SignedOutError) {
@@ -3602,13 +4421,15 @@ function bindEoiSlots(token, eoi, back) {
       }
     });
   });
-  document.querySelectorAll("[data-eoi-slot], [data-eoi-camera]").forEach((input) => {
-    input.addEventListener("change", async () => {
-      const type = input.dataset.eoiSlot || input.dataset.eoiCamera;
-      const fromCamera = Boolean(input.dataset.eoiCamera);
-      await addEoiFiles(token, eoi, type, [...input.files], fromCamera, back);
+  document
+    .querySelectorAll("[data-eoi-slot], [data-eoi-camera]")
+    .forEach((input) => {
+      input.addEventListener("change", async () => {
+        const type = input.dataset.eoiSlot || input.dataset.eoiCamera;
+        const fromCamera = Boolean(input.dataset.eoiCamera);
+        await addEoiFiles(token, eoi, type, [...input.files], fromCamera, back);
+      });
     });
-  });
 }
 
 async function addEoiFiles(token, eoi, documentType, files, fromCamera, back) {
@@ -3683,30 +4504,32 @@ function confirmEoiSubmit(token, eoi, back) {
       closeSheet();
     }
   });
-  backdrop.querySelector("#eoi-submit-yes").addEventListener("click", async () => {
-    const button = backdrop.querySelector("#eoi-submit-yes");
-    button.disabled = true;
-    try {
-      await post("eoi/submit", { eoiId: eoi.id });
-      closeSheet();
-      toast("Submitted to Operations.");
-      if (token === renderToken) {
-        await renderEoi(
-          token,
-          new URLSearchParams(
-            "id=" + eoi.id + (back === "#/home" ? "&from=home" : "")
-          )
-        );
+  backdrop
+    .querySelector("#eoi-submit-yes")
+    .addEventListener("click", async () => {
+      const button = backdrop.querySelector("#eoi-submit-yes");
+      button.disabled = true;
+      try {
+        await post("eoi/submit", { eoiId: eoi.id });
+        closeSheet();
+        toast("Submitted to Operations.");
+        if (token === renderToken) {
+          await renderEoi(
+            token,
+            new URLSearchParams(
+              "id=" + eoi.id + (back === "#/home" ? "&from=home" : "")
+            )
+          );
+        }
+      } catch (error) {
+        if (error instanceof SignedOutError) {
+          handleError(error);
+          return;
+        }
+        toast(error.message);
+        button.disabled = false;
       }
-    } catch (error) {
-      if (error instanceof SignedOutError) {
-        handleError(error);
-        return;
-      }
-      toast(error.message);
-      button.disabled = false;
-    }
-  });
+    });
 }
 
 // ------------------------------------------------------------- deal detail
@@ -7919,6 +8742,10 @@ function canGeneratePaymentLinks() {
   return Boolean(me && me.canGeneratePaymentLinks);
 }
 
+function canCreateEoi() {
+  return Boolean(me && me.canCreateEoi);
+}
+
 function amount2(value, currency) {
   return (
     (currency ? currency + " " : "") +
@@ -8937,6 +9764,8 @@ async function render() {
       await renderDeal(token, params);
     } else if (path === "eoi") {
       await renderEoi(token, params);
+    } else if (path === "eoi-new") {
+      await renderEoiNew(token);
     } else if (path === "clients") {
       renderClients(token, params);
     } else if (path === "client") {
