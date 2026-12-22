@@ -2664,7 +2664,7 @@ async function renderDealsBoard(token, params) {
     ${team ? memberSelect(teamInfoNow, owner) : ""}
     ${
       !team && canCreateEoi()
-        ? `<a class="button-primary button-link" href="#/eoi-new">New EOI</a>`
+        ? `<a class="button-primary button-link deals-new-eoi" href="#/eoi-new">New EOI</a>`
         : ""
     }
     <input class="search" id="search" type="search" placeholder="Search client or unit" value="${esc(search)}" />
@@ -2852,7 +2852,7 @@ function renderDeals(token, params) {
   shell(
     "My Deals",
     `${dealsTop("mine", "list")}
-     ${canCreateEoi() ? `<a class="button-primary button-link" href="#/eoi-new">New EOI</a>` : ""}
+     ${canCreateEoi() ? `<a class="button-primary button-link deals-new-eoi" href="#/eoi-new">New EOI</a>` : ""}
      ${chips(DEAL_STEPS, step, "step")}
      <input class="search" id="search" type="search" placeholder="Search client or unit" value="${esc(search)}" />
      <div class="list" id="list"></div>`,
@@ -3550,7 +3550,8 @@ function eoiBuyerHint() {
   }
   if (!eoiNew.buyerName) return "Enter the buyer name.";
   if (!eoiNew.buyerPassport) return "Enter the passport number.";
-  if (!eoiNew.email && !eoiNew.mobile) return "Enter the buyer email or mobile.";
+  if (!eoiNew.email && !eoiNew.mobile)
+    return "Enter the buyer email or mobile.";
   return "";
 }
 
@@ -3636,7 +3637,10 @@ function eoiBuyerStep() {
           ? eoiSelect(
               "rmId",
               "RM",
-              (eoiOptions.rms || []).map((rm) => ({ value: rm.id, label: rm.name })),
+              (eoiOptions.rms || []).map((rm) => ({
+                value: rm.id,
+                label: rm.name
+              })),
               eoiNew.rmId,
               true
             )
@@ -3644,10 +3648,17 @@ function eoiBuyerStep() {
       }
       ${
         company
-          ? eoiText("tradeName", "Trade name", eoiNew.tradeName, { required: true }) +
-            eoiText("tradeLicense", "Trade licence number", eoiNew.tradeLicense, {
+          ? eoiText("tradeName", "Trade name", eoiNew.tradeName, {
               required: true
             }) +
+            eoiText(
+              "tradeLicense",
+              "Trade licence number",
+              eoiNew.tradeLicense,
+              {
+                required: true
+              }
+            ) +
             eoiText("signatory", "Authorized signatory", eoiNew.signatory, {
               required: true
             }) +
@@ -3658,8 +3669,14 @@ function eoiBuyerStep() {
               eoiNew.cityOfIncorporation,
               true
             )
-          : eoiText("buyerName", "Buyer name", eoiNew.buyerName, { required: true }) +
-            eoiText("buyerNationality", "Nationality", eoiNew.buyerNationality) +
+          : eoiText("buyerName", "Buyer name", eoiNew.buyerName, {
+              required: true
+            }) +
+            eoiText(
+              "buyerNationality",
+              "Nationality",
+              eoiNew.buyerNationality
+            ) +
             eoiSelect(
               "buyerUaeResident",
               "UAE resident",
@@ -3692,7 +3709,11 @@ function eoiBuyerStep() {
             ${
               eoiNew.jointEnabled
                 ? eoiText("jointName", "Joint buyer name", eoiNew.jointName) +
-                  eoiText("jointNationality", "Joint nationality", eoiNew.jointNationality) +
+                  eoiText(
+                    "jointNationality",
+                    "Joint nationality",
+                    eoiNew.jointNationality
+                  ) +
                   eoiSelect(
                     "jointUaeResident",
                     "Joint UAE resident",
@@ -3700,15 +3721,15 @@ function eoiBuyerStep() {
                     eoiNew.jointUaeResident,
                     false
                   ) +
-                  eoiText("jointPassport", "Joint passport number", eoiNew.jointPassport)
+                  eoiText(
+                    "jointPassport",
+                    "Joint passport number",
+                    eoiNew.jointPassport
+                  )
                 : ""
             }`
       }
-      ${
-        eoiNew.matchChecked
-          ? eoiMatchBox()
-          : ""
-      }
+      ${eoiNew.matchChecked ? eoiMatchBox() : ""}
       <button type="button" class="button-outline" data-eoi-back="kind">Back</button>
       <button type="button" class="button-primary" data-eoi-next="offer">Continue</button>
     </form>`;
@@ -3772,7 +3793,10 @@ function eoiOfferStep() {
               eoiChoices(eoiOptions.bedOptions),
               unit.beds,
               true
-            ).replace('name="unitBeds' + index + '"', 'data-unit-beds="' + index + '"')}
+            ).replace(
+              'name="unitBeds' + index + '"',
+              'data-unit-beds="' + index + '"'
+            )}
             <label class="form-field">
               <span>Description</span>
               <input class="search" data-unit-desc="${index}" value="${esc(unit.description || "")}" autocomplete="off" />
@@ -3872,19 +3896,43 @@ function eoiBankStep() {
       } /> International bank details</span></label>
       ${
         eoiNew.intlEnabled
-          ? eoiText("intlBeneficiary", "International beneficiary", eoiNew.intlBeneficiary) +
-            eoiText("intlBeneficiaryAddress", "Beneficiary address", eoiNew.intlBeneficiaryAddress) +
+          ? eoiText(
+              "intlBeneficiary",
+              "International beneficiary",
+              eoiNew.intlBeneficiary
+            ) +
+            eoiText(
+              "intlBeneficiaryAddress",
+              "Beneficiary address",
+              eoiNew.intlBeneficiaryAddress
+            ) +
             eoiText("intlBank", "International bank", eoiNew.intlBank) +
             eoiText("intlBankAddress", "Bank address", eoiNew.intlBankAddress) +
             eoiText("intlBankBranch", "Bank branch", eoiNew.intlBankBranch) +
             eoiText("intlCountry", "Country", eoiNew.intlCountry) +
-            eoiText("intlAccountNo", "International account number", eoiNew.intlAccountNo) +
+            eoiText(
+              "intlAccountNo",
+              "International account number",
+              eoiNew.intlAccountNo
+            ) +
             eoiText("intlIban", "International IBAN", eoiNew.intlIban) +
             eoiText("intlSwift", "International Swift", eoiNew.intlSwift) +
             eoiText("intlCurrency", "Currency", eoiNew.intlCurrency) +
-            eoiText("intlIntermediateBank", "Intermediate bank", eoiNew.intlIntermediateBank) +
-            eoiText("intlIntermediateSwift", "Intermediate Swift", eoiNew.intlIntermediateSwift) +
-            eoiText("intlIntermediateAccount", "Intermediate account", eoiNew.intlIntermediateAccount)
+            eoiText(
+              "intlIntermediateBank",
+              "Intermediate bank",
+              eoiNew.intlIntermediateBank
+            ) +
+            eoiText(
+              "intlIntermediateSwift",
+              "Intermediate Swift",
+              eoiNew.intlIntermediateSwift
+            ) +
+            eoiText(
+              "intlIntermediateAccount",
+              "Intermediate account",
+              eoiNew.intlIntermediateAccount
+            )
           : ""
       }
       <button type="button" class="button-outline" data-eoi-back="agency">Back</button>
@@ -3893,9 +3941,13 @@ function eoiBankStep() {
 }
 
 function eoiReviewStep() {
-  const project = (eoiOptions.projects || []).find((item) => item.id === eoiNew.projectId);
+  const project = (eoiOptions.projects || []).find(
+    (item) => item.id === eoiNew.projectId
+  );
   const units = eoiNew.units
-    .map((unit) => (unit.description ? unit.beds + " (" + unit.description + ")" : unit.beds))
+    .map((unit) =>
+      unit.description ? unit.beds + " (" + unit.description + ")" : unit.beds
+    )
     .join("; ");
   const clientText =
     eoiNew.clientAction === "existing"
@@ -3941,7 +3993,9 @@ function bindEoiNew(token) {
     });
   });
   document.querySelectorAll("[data-eoi-next]").forEach((button) => {
-    button.addEventListener("click", () => nextEoiStep(token, button.dataset.eoiNext));
+    button.addEventListener("click", () =>
+      nextEoiStep(token, button.dataset.eoiNext)
+    );
   });
   const addUnit = document.getElementById("eoi-add-unit");
   if (addUnit) {
@@ -3999,7 +4053,9 @@ function bindEoiNew(token) {
           return;
         }
         try {
-          eoiNew.agencyResults = await get("eoi/agencies", { search: eoiNew.agencySearch });
+          eoiNew.agencyResults = await get("eoi/agencies", {
+            search: eoiNew.agencySearch
+          });
           if (token === renderToken) {
             drawEoiNew(token);
             const again = document.getElementById("eoi-agency-search");
@@ -4096,11 +4152,14 @@ async function nextEoiStep(token, next) {
       drawEoiNew(token);
       return;
     }
-    const project = (eoiOptions.projects || []).find((item) => item.id === eoiNew.projectId);
+    const project = (eoiOptions.projects || []).find(
+      (item) => item.id === eoiNew.projectId
+    );
     eoiNew.projectName = project ? project.name : "";
   }
   if (eoiNew.step === "agency" && eoiAgentGiven() && !eoiNew.agentLocation) {
-    eoiNew.error = "Pick UAE or Outside UAE — it decides whether a RERA card is required.";
+    eoiNew.error =
+      "Pick UAE or Outside UAE — it decides whether a RERA card is required.";
     drawEoiNew(token);
     return;
   }
@@ -4140,7 +4199,10 @@ async function saveEoiNew(token, button) {
     offerDate: eoiNew.offerDate,
     projectId: eoiNew.projectId,
     unitsJson: JSON.stringify(
-      eoiNew.units.map((unit) => ({ beds: unit.beds, description: unit.description }))
+      eoiNew.units.map((unit) => ({
+        beds: unit.beds,
+        description: unit.description
+      }))
     ),
     depositAmount: eoiNew.depositAmount ? Number(eoiNew.depositAmount) : null,
     priceFrom: eoiNew.priceFrom ? Number(eoiNew.priceFrom) : null,
