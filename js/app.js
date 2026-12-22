@@ -1448,7 +1448,8 @@ async function renderTeamActivities(token, params) {
 // ------------------------------------------------- sales performance (directors)
 // The same dashboard as the "Sales Performance" tab in Salesforce, from the same service:
 // Booked / Reserved / Sold of the director's team for a period, the trend, the projects, the
-// RM leaderboard, the cancellations and the deals behind the numbers.
+// RM leaderboard, the cancellations and the deals behind the numbers. Directors can also pick
+// a project and see that project's deals grouped by RM.
 
 const PERF_PERIODS = ["Yearly", "Monthly", "Daily", "Date Range"];
 const PERF_MONTHS = [
@@ -1519,13 +1520,30 @@ function perfDealRow(deal) {
         <span class="pill">${esc(money(deal.amount, "AED"))}</span>
       </div>
       <p class="muted">${esc(deal.name || "")}</p>
-      <p class="muted">${esc(["RM: " + (deal.rmName || "—"), deal.agencyName].filter(Boolean).join(" · "))}</p>
+      <p class="muted">${esc([deal.stage, "RM: " + (deal.rmName || "—"), deal.agencyName].filter(Boolean).join(" · "))}</p>
       <p class="muted">Booked ${esc(shortDate(deal.bookedDate))}${
         cancelled
           ? ` · Cancelled ${esc(shortDate(deal.cancelledDate))}${deal.daysHeld == null ? "" : ` · held ${days(deal.daysHeld)}`}${deal.stageReached ? ` · reached ${esc(deal.stageReached)}` : ""}`
           : ""
       }</p>
     </article>`;
+}
+
+function projectDealGroups(data, aed) {
+  const groups = data.groups || [];
+  if (!groups.length) {
+    return `<p class="muted">No deals for this project in this period.</p>`;
+  }
+  return `
+    <p class="hint">${data.dealCount} deal${data.dealCount === 1 ? "" : "s"} · ${esc(aed(data.totalValue))}</p>
+    ${data.rowsCapped ? `<p class="hint">Only the first ${groups.reduce((n, group) => n + (group.rows || []).length, 0)} deals are listed.</p>` : ""}
+    ${groups
+      .map(
+        (group) => `
+      <h3 class="sub-title">${esc(group.rmName || "RM")} · ${group.dealCount} deal${group.dealCount === 1 ? "" : "s"} · ${esc(aed(group.totalValue))}</h3>
+      ${(group.rows || []).map((deal) => perfDealRow(deal)).join("")}`
+      )
+      .join("")}`;
 }
 
 async function renderSalesPerformance(token, params) {
@@ -1540,10 +1558,10 @@ async function renderSalesPerformance(token, params) {
     to: params.get("to") || "",
     rm: params.get("rm") || "",
     resells: params.get("resells") === "1",
-    stage: params.get("stage") || "Booked"
+    stage: params.get("stage") || "Booked",
+    project: params.get("project") || ""
   };
-  shell("Sales Performance", loading(), "home", { back: "#/home" });
-  const data = await get("team/salesperformance", {
+  const query = {
     periodType: filters.period,
     targetYear: filters.year,
     targetMonth: filters.month,
@@ -1552,7 +1570,9 @@ async function renderSalesPerformance(token, params) {
     endDate: filters.to,
     rmId: filters.rm,
     excludeResells: filters.resells ? "true" : "false"
-  });
+  };
+  shell("Sales Performance", loading(), "home", { back: "#/home" });
+  const data = await get("team/salesperformance", query);
   if (token !== renderToken) {
     return;
   }
@@ -1562,6 +1582,21 @@ async function renderSalesPerformance(token, params) {
   filters.date = data.selectedDate || filters.date;
   filters.from = data.selectedRangeStart || filters.from;
   filters.to = data.selectedRangeEnd || filters.to;
+  const projectNames = new Set((data.projectOptions || []).map((option) => option.value));
+  if (filters.project && !projectNames.has(filters.project)) {
+    filters.project = "";
+  }
+  query.targetYear = filters.year;
+  query.targetMonth = filters.month;
+  query.targetDate = filters.date;
+  query.startDate = filters.from;
+  query.endDate = filters.to;
+  const projectDeals = filters.project
+    ? await get("team/salesperformance/project", { ...query, project: filters.project })
+    : null;
+  if (token !== renderToken) {
+    return;
+  }
   const reload = (changes) => {
     const next = { ...filters, ...changes };
     go("sales-performance", {
@@ -1573,7 +1608,8 @@ async function renderSalesPerformance(token, params) {
       to: next.to,
       rm: next.rm,
       resells: next.resells ? "1" : "",
-      stage: next.stage
+      stage: next.stage,
+      project: next.project
     });
   };
   const aed = (value) => money(value || 0, "AED");
@@ -1711,15 +1747,37 @@ async function renderSalesPerformance(token, params) {
 
     <div class="card form">
       <h2 class="form-title">Sales by Project</h2>
+      <p class="muted">Tap a project to list its deals by RM.</p>
       ${barList(
-        (data.projectBreakdown || []).map((project) => ({
-          label: project.projectName || "No project",
-          value: project.totalValue || 0,
-          amount: short(project.totalValue),
-          note: `${project.dealCount} deal${project.dealCount === 1 ? "" : "s"} · ${project.sharePercent}% of sales`
-        })),
+        (data.projectBreakdown || []).map((project) => {
+          const name = project.projectName || "No Project";
+          return {
+            label: name,
+            value: project.totalValue || 0,
+            amount: short(project.totalValue),
+            note: `${project.dealCount} deal${project.dealCount === 1 ? "" : "s"} · ${project.sharePercent}% of sales`,
+            drill: name === "Other" ? null : { project: name },
+            selected: filters.project === name
+          };
+        }),
         "No sales in this period."
       )}
+    </div>
+
+    <div class="card form" id="project-deals">
+      <h2 class="form-title">Deals by Project</h2>
+      <p class="muted">Choose a project to see its deals, grouped by RM.</p>
+      ${
+        (data.projectOptions || []).length
+          ? `<label class="form-field"><span>Project</span>
+              <select class="select" id="perf-project">
+                <option value="">Select a project</option>
+                ${options(data.projectOptions, filters.project)}
+              </select>
+            </label>
+            ${projectDeals ? projectDealGroups(projectDeals, aed) : ""}`
+          : `<p class="muted">No sales in this period.</p>`
+      }
     </div>
 
     <div class="card form">
@@ -1809,6 +1867,10 @@ async function renderSalesPerformance(token, params) {
   );
   on("perf-rm", "change", (e) => reload({ rm: e.target.value }));
   on("perf-resells", "change", (e) => reload({ resells: e.target.checked }));
+  on("perf-project", "change", (e) => {
+    sessionStorage.setItem("perf-to-project", "1");
+    reload({ project: e.target.value });
+  });
   on("perf-reset", "click", () => go("sales-performance", {}));
   root
     .querySelectorAll("[data-preset]")
@@ -1820,9 +1882,13 @@ async function renderSalesPerformance(token, params) {
   root
     .querySelectorAll("[data-drill]")
     .forEach((button) =>
-      button.addEventListener("click", () =>
-        reload(JSON.parse(button.dataset.drill))
-      )
+      button.addEventListener("click", () => {
+        const drill = JSON.parse(button.dataset.drill);
+        if (drill.project) {
+          sessionStorage.setItem("perf-to-project", "1");
+        }
+        reload(drill);
+      })
     );
   root
     .querySelectorAll("[data-rm]")
@@ -1844,6 +1910,10 @@ async function renderSalesPerformance(token, params) {
     .forEach((button) =>
       button.addEventListener("click", () => showStage(button.dataset.tab))
     );
+  const projectCard = document.getElementById("project-deals");
+  if (projectCard) {
+    openOnTap(projectCard);
+  }
   const list = document.getElementById("list");
   openOnTap(list);
   infiniteList(
@@ -1862,6 +1932,13 @@ async function renderSalesPerformance(token, params) {
     const title = root.querySelector(".list-title");
     if (title) {
       title.scrollIntoView();
+    }
+  }
+  if (sessionStorage.getItem("perf-to-project")) {
+    sessionStorage.removeItem("perf-to-project");
+    const projectCard = document.getElementById("project-deals");
+    if (projectCard) {
+      projectCard.scrollIntoView();
     }
   }
 }
