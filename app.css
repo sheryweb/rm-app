@@ -1359,6 +1359,26 @@ a.button-outline {
   cursor: pointer;
 }
 
+.eoi-slot {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+
+.eoi-slot h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.eoi-file {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.eoi-file .button-outline {
+  flex: 1;
+}
+
 .proof-list {
   margin: 12px 0 0;
   padding-left: 18px;

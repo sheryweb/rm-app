@@ -1084,7 +1084,9 @@ async function paymentPlanBox(deal, token) {
             (line) => `
           <p class="kv">
             <span>${esc(line.name)}${
-              line.handover ? ` <span class="pill pill-warn">Handover</span>` : ""
+              line.handover
+                ? ` <span class="pill pill-warn">Handover</span>`
+                : ""
             }${line.dueDate ? "<br /><small>" + esc(shortDate(line.dueDate)) + "</small>" : ""}</span>
             <b>${esc(line.amount == null ? "—" : money(line.amount, plan.currencyCode))}<br /><small>${esc(
               line.status || ""
@@ -2357,10 +2359,20 @@ const DEAL_STEPS = [
   { key: "bookingForm", label: "Booking Form" }
 ];
 
+function dealOpen(deal) {
+  if (deal.kind === "eoi") {
+    return "#/eoi?id=" + deal.id;
+  }
+  if (deal.kind === "deal") {
+    return "#/deal?id=" + deal.id;
+  }
+  return "";
+}
+
 function dealRow(deal) {
-  const opens = deal.kind === "deal";
+  const open = dealOpen(deal);
   return `
-    <article class="row${opens ? " is-link" : ""}"${opens ? ` data-open="#/deal?id=${esc(deal.id)}"` : ""}>
+    <article class="row${open ? " is-link" : ""}"${open ? ` data-open="${esc(open)}"` : ""}>
       <div class="row-head">
         <h4>${esc(deal.client || deal.title)}</h4>
         <span class="pill${deal.closed ? " pill-muted" : ""}">${esc(deal.step)}</span>
@@ -2440,7 +2452,7 @@ function wireViewSwitch(key, afterPick) {
 }
 
 function boardCard(deal) {
-  const opens = deal.kind === "deal";
+  const open = dealOpen(deal);
   const flags = [
     deal.stuck ? `<span class="pill pill-urgent">Stuck</span>` : "",
     deal.sharedWith
@@ -2448,7 +2460,7 @@ function boardCard(deal) {
       : ""
   ].join(" ");
   return `
-    <article class="row board-card${opens ? " is-link" : ""}"${opens ? ` data-open="#/deal?id=${esc(deal.id)}"` : ""}>
+    <article class="row board-card${open ? " is-link" : ""}"${open ? ` data-open="${esc(open)}"` : ""}>
       <h4>${esc(deal.client || deal.title)}</h4>
       <p class="muted">${esc([deal.project, deal.unit].filter(Boolean).join(" · "))}</p>
       <p class="muted">${days(deal.daysInStep)} in this step${
@@ -3366,6 +3378,335 @@ async function renderUnits(token, params) {
     "No units match these filters.",
     token
   );
+}
+
+// ------------------------------------------------------------- EOI detail
+
+const EOI_MAX_BYTES = 15 * 1024 * 1024;
+const EOI_ACCEPT = "image/*,application/pdf,.heic,.pdf,.jpg,.jpeg,.png";
+
+function eoiMime(fileName) {
+  const name = String(fileName || "").toLowerCase();
+  if (name.endsWith(".pdf")) {
+    return "application/pdf";
+  }
+  if (name.endsWith(".png")) {
+    return "image/png";
+  }
+  if (name.endsWith(".heic")) {
+    return "image/heic";
+  }
+  return "image/jpeg";
+}
+
+async function renderEoi(token, params) {
+  const from = params.get("from") || "";
+  const back = from === "home" ? "#/home" : "#/deals";
+  shell("EOI", loading(), "deals", { back });
+  const eoi = await get("eoi/detail", { id: params.get("id") });
+  if (token !== renderToken) {
+    return;
+  }
+  drawEoi(token, eoi, back);
+}
+
+function drawEoi(token, eoi, back) {
+  const number = eoi.mobile;
+  const slots = (eoi.slots || [])
+    .map((slot) => eoiSlot(slot, eoi.canUpload))
+    .join("");
+  document.getElementById("screen").innerHTML = `
+    <div class="card">
+      <div class="row-head">
+        <h2 class="detail-title">${esc(eoi.buyerName || eoi.name)}</h2>
+        <span class="pill">${esc(eoi.status)}</span>
+      </div>
+      <p class="muted">${esc(eoi.name)}</p>
+      ${eoi.nextAction ? `<p class="next">${esc(eoi.nextAction)}</p>` : ""}
+      <div class="actions lead-actions">
+        ${number ? `<a class="action" href="tel:${esc(number)}">Call</a>` : ""}
+        ${
+          number
+            ? `<a class="action" href="https://wa.me/${esc(String(number).replace(/[^0-9]/g, ""))}" target="_blank" rel="noopener">WhatsApp</a>`
+            : ""
+        }
+        ${eoi.email ? `<a class="action" href="mailto:${esc(eoi.email)}">Email</a>` : ""}
+      </div>
+    </div>
+    <div class="card">
+      ${field("Project", eoi.project)}
+      ${field("Unit", eoi.unit)}
+      ${field("Beds", eoi.beds)}
+      ${field("Deposit", eoi.depositAmount == null ? "" : money(eoi.depositAmount, eoi.currencyCode || "AED"))}
+      ${field("Payment method", eoi.paymentMethod)}
+      ${field("Joint buyer", eoi.jointBuyerName)}
+      ${field("Agency", eoi.agency)}
+      ${field("Agent", eoi.agentName)}
+      ${field("Agent location", eoi.agentLocation)}
+      ${field("RM", eoi.rmName)}
+      ${field("Offer date", eoi.offerDate ? shortDate(eoi.offerDate) : "")}
+    </div>
+    <div class="card" id="eoi-pdf-card">
+      <h2 class="form-title">EOI PDF</h2>
+      <p class="muted">Print the EOI, have the customer sign it, then upload the signed copy below.</p>
+      <button type="button" class="button-primary" id="eoi-pdf">Generate EOI PDF</button>
+      <div id="eoi-pdf-status"></div>
+    </div>
+    <div class="card">
+      <div class="row-head">
+        <h2 class="form-title">Documents</h2>
+        <span class="pill">${esc(String(eoi.uploadedRequiredCount || 0))} of ${esc(String(eoi.requiredCount || 0))}</span>
+      </div>
+      ${eoi.uploadLockReason ? `<p class="muted">${esc(eoi.uploadLockReason)}</p>` : ""}
+      ${slots}
+    </div>
+    ${
+      eoi.canSubmit
+        ? `<button type="button" class="button-primary" id="eoi-submit">Submit to Operations</button>`
+        : eoi.status === "Draft"
+          ? `<p class="muted">Upload every required document, then submit the EOI to Operations.</p>`
+          : ""
+    }`;
+  bindEoiPdf(token, eoi);
+  bindEoiSlots(token, eoi, back);
+  const submit = document.getElementById("eoi-submit");
+  if (submit) {
+    submit.addEventListener("click", () => confirmEoiSubmit(token, eoi, back));
+  }
+}
+
+function eoiSlot(slot, canUpload) {
+  const files = (slot.files || [])
+    .map(
+      (file) => `
+        <div class="eoi-file">
+          <button type="button" class="button-outline" data-eoi-open="${esc(file.contentVersionId || "")}" data-eoi-name="${esc(file.fileName || "Document")}">${esc(file.fileName || "Open file")}</button>
+          ${
+            file.canDelete
+              ? `<button type="button" class="button-outline" data-eoi-delete="${esc(file.contentDocumentId)}">Remove</button>`
+              : ""
+          }
+        </div>`
+    )
+    .join("");
+  return `
+    <div class="eoi-slot">
+      <div class="row-head">
+        <h3>${esc(slot.label)}</h3>
+        <span class="pill${slot.uploaded ? "" : slot.required ? " pill-urgent" : " pill-muted"}">${
+          slot.uploaded ? "Uploaded" : slot.required ? "Required" : "Optional"
+        }</span>
+      </div>
+      <p class="muted">${esc(slot.guidance || "")}</p>
+      ${files}
+      ${
+        canUpload
+          ? `<label class="button-outline button-link proof-pick below">
+              ${slot.uploaded && !slot.multiple ? "Replace" : "Upload"}
+              <input type="file" data-eoi-slot="${esc(slot.type)}" accept="${EOI_ACCEPT}" ${slot.multiple ? "multiple" : ""} hidden />
+            </label>
+            <label class="button-outline button-link proof-pick below">
+              Take Photo
+              <input type="file" data-eoi-camera="${esc(slot.type)}" accept="image/*" capture="environment" hidden />
+            </label>`
+          : ""
+      }
+    </div>`;
+}
+
+function bindEoiPdf(token, eoi) {
+  const button = document.getElementById("eoi-pdf");
+  const status = document.getElementById("eoi-pdf-status");
+  if (!button || !status) {
+    return;
+  }
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    status.innerHTML = `<div class="working"><span class="spinner"></span><span>Preparing the EOI PDF…</span></div>`;
+    try {
+      const result = await post("eoi/pdf", { eoiId: eoi.id });
+      const file = await downloadFile(
+        result.contentVersionId,
+        result.fileName || eoi.name + ".pdf",
+        "application/pdf"
+      );
+      const url = URL.createObjectURL(file);
+      const canShare = Boolean(navigator.canShare && navigator.canShare({ files: [file] }));
+      status.innerHTML = `
+        <a class="button-outline button-link" href="${url}" target="_blank" rel="noopener">Open the EOI PDF</a>
+        ${canShare ? `<button type="button" class="button-primary" id="eoi-pdf-share">Share (WhatsApp, Email…)</button>` : ""}`;
+      const share = document.getElementById("eoi-pdf-share");
+      if (share) {
+        share.addEventListener("click", async () => {
+          try {
+            await navigator.share({ files: [file], title: eoi.name });
+          } catch (e) {
+            // the user closed the share sheet
+          }
+        });
+      }
+    } catch (error) {
+      if (error instanceof SignedOutError) {
+        handleError(error);
+        return;
+      }
+      status.innerHTML = errorBox(error.message);
+    }
+    button.disabled = false;
+  });
+}
+
+function bindEoiSlots(token, eoi, back) {
+  document.querySelectorAll("[data-eoi-open]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const versionId = button.dataset.eoiOpen;
+      if (!versionId) {
+        return;
+      }
+      try {
+        const file = await downloadFile(
+          versionId,
+          button.dataset.eoiName || "Document",
+          eoiMime(button.dataset.eoiName)
+        );
+        const url = URL.createObjectURL(file);
+        window.open(url, "_blank", "noopener");
+      } catch (error) {
+        if (error instanceof SignedOutError) {
+          handleError(error);
+          return;
+        }
+        toast(error.message);
+      }
+    });
+  });
+  document.querySelectorAll("[data-eoi-delete]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        await post("eoi/documents/delete", {
+          eoiId: eoi.id,
+          contentDocumentId: button.dataset.eoiDelete
+        });
+        toast("File removed.");
+        if (token === renderToken) {
+          await renderEoi(token, new URLSearchParams("id=" + eoi.id + (back === "#/home" ? "&from=home" : "")));
+        }
+      } catch (error) {
+        if (error instanceof SignedOutError) {
+          handleError(error);
+          return;
+        }
+        toast(error.message);
+        button.disabled = false;
+      }
+    });
+  });
+  document.querySelectorAll("[data-eoi-slot], [data-eoi-camera]").forEach((input) => {
+    input.addEventListener("change", async () => {
+      const type = input.dataset.eoiSlot || input.dataset.eoiCamera;
+      const fromCamera = Boolean(input.dataset.eoiCamera);
+      await addEoiFiles(token, eoi, type, [...input.files], fromCamera, back);
+    });
+  });
+}
+
+async function addEoiFiles(token, eoi, documentType, files, fromCamera, back) {
+  const slot = (eoi.slots || []).find((item) => item.type === documentType);
+  for (const file of files) {
+    if (file.size > EOI_MAX_BYTES) {
+      toast(file.name + " is larger than 15 MB and was not added.");
+      continue;
+    }
+    const extension = (file.name.match(/\.[^.]+$/) || [".jpg"])[0];
+    const title = fromCamera
+      ? "Photo " +
+        new Date().toLocaleString("en-US", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+          hour12: true
+        })
+      : file.name.replace(/\.[^.]+$/, "");
+    toast("Adding " + title + "…");
+    try {
+      const saved = await change("POST", "sobjects/ContentVersion", {
+        Title: title,
+        PathOnClient: fromCamera ? title + extension : file.name,
+        VersionData: await readAsBase64(file),
+        FirstPublishLocationId: eoi.id
+      });
+      await post("eoi/documents/tag", {
+        eoiId: eoi.id,
+        contentVersionId: saved.id,
+        documentType
+      });
+    } catch (error) {
+      if (error instanceof SignedOutError) {
+        handleError(error);
+        return;
+      }
+      toast(title + " could not be added: " + error.message);
+      return;
+    }
+    if (slot && !slot.multiple) {
+      break;
+    }
+  }
+  toast("Document saved.");
+  if (token === renderToken) {
+    await renderEoi(
+      token,
+      new URLSearchParams(
+        "id=" + eoi.id + (back === "#/home" ? "&from=home" : "")
+      )
+    );
+  }
+}
+
+function confirmEoiSubmit(token, eoi, back) {
+  closeSheet();
+  const backdrop = document.createElement("div");
+  backdrop.className = "sheet-backdrop";
+  backdrop.innerHTML = `
+    <div class="sheet" role="dialog" aria-modal="true">
+      <h2>Submit ${esc(eoi.name)}?</h2>
+      <p>This sends the EOI to Operations, the same way Submit does on the EOI page in Salesforce.</p>
+      <button type="button" class="button-primary" id="eoi-submit-yes">Submit</button>
+      <button type="button" class="button-outline" id="eoi-submit-no">Cancel</button>
+    </div>`;
+  document.body.appendChild(backdrop);
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop || event.target.id === "eoi-submit-no") {
+      closeSheet();
+    }
+  });
+  backdrop.querySelector("#eoi-submit-yes").addEventListener("click", async () => {
+    const button = backdrop.querySelector("#eoi-submit-yes");
+    button.disabled = true;
+    try {
+      await post("eoi/submit", { eoiId: eoi.id });
+      closeSheet();
+      toast("Submitted to Operations.");
+      if (token === renderToken) {
+        await renderEoi(
+          token,
+          new URLSearchParams(
+            "id=" + eoi.id + (back === "#/home" ? "&from=home" : "")
+          )
+        );
+      }
+    } catch (error) {
+      if (error instanceof SignedOutError) {
+        handleError(error);
+        return;
+      }
+      toast(error.message);
+      button.disabled = false;
+    }
+  });
 }
 
 // ------------------------------------------------------------- deal detail
@@ -8594,6 +8935,8 @@ async function render() {
       await renderUnits(token, params);
     } else if (path === "deal") {
       await renderDeal(token, params);
+    } else if (path === "eoi") {
+      await renderEoi(token, params);
     } else if (path === "clients") {
       renderClients(token, params);
     } else if (path === "client") {
