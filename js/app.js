@@ -9195,7 +9195,7 @@ function canManageUsers() {
   return Boolean(me && me.canManageUsers);
 }
 
-/** RM App Activate and Deactivate Users only: find a user and turn their Salesforce login on or off. */
+/** RM App Activate and Deactivate Users only: find a user and manage their Salesforce login. */
 async function renderUsers(token, params) {
   if (!canManageUsers()) {
     shell(
@@ -9234,23 +9234,72 @@ async function renderUsers(token, params) {
       if (!button) {
         return;
       }
-      const active = button.dataset.active === "true";
       const name = button.dataset.userName;
-      const verb = active ? "Deactivate" : "Activate";
-      confirmUserActiveChange(verb, name, async (sendNotification) => {
-        button.disabled = true;
-        try {
-          await post("users/active", {
-            userId: button.dataset.userId,
-            active: !active,
-            sendNotification
-          });
-          await renderUsers(token, params);
-        } catch (error) {
-          button.disabled = false;
-          handleError(error);
-        }
-      });
+      const userId = button.dataset.userId;
+      const action = button.dataset.action;
+      if (action === "active") {
+        const active = button.dataset.active === "true";
+        const verb = active ? "Deactivate" : "Activate";
+        confirmUserActiveChange(verb, name, async (sendNotification) => {
+          button.disabled = true;
+          try {
+            await post("users/active", {
+              userId,
+              active: !active,
+              sendNotification
+            });
+            await renderUsers(token, params);
+          } catch (error) {
+            button.disabled = false;
+            handleError(error);
+          }
+        });
+        return;
+      }
+      if (action === "frozen") {
+        const frozen = button.dataset.frozen === "true";
+        const verb = frozen ? "Unfreeze" : "Freeze";
+        confirmUserAction(
+          `${verb} ${name}?`,
+          frozen
+            ? "They will be able to log in again."
+            : "They stay active, but they cannot log in until you unfreeze them.",
+          verb,
+          async () => {
+            button.disabled = true;
+            try {
+              await post("users/frozen", { userId, frozen: !frozen });
+              await renderUsers(token, params);
+            } catch (error) {
+              button.disabled = false;
+              handleError(error);
+            }
+          }
+        );
+        return;
+      }
+      if (action === "reset") {
+        confirmUserAction(
+          `Send a reset link to ${name}?`,
+          "Salesforce will email them a password-reset link.",
+          "Send reset link",
+          async () => {
+            button.disabled = true;
+            try {
+              const result = await post("users/reset-password", { userId });
+              button.disabled = false;
+              toast(
+                result.email
+                  ? `Reset link sent to ${result.email}.`
+                  : "Reset link sent."
+              );
+            } catch (error) {
+              button.disabled = false;
+              handleError(error);
+            }
+          }
+        );
+      }
     });
 }
 
@@ -9288,17 +9337,56 @@ function confirmUserActiveChange(verb, name, onConfirm) {
     });
 }
 
+/** Confirmation sheet for freeze, unfreeze, and password reset. */
+function confirmUserAction(title, detail, verb, onConfirm) {
+  closeSheet();
+  const backdrop = document.createElement("div");
+  backdrop.className = "sheet-backdrop";
+  backdrop.innerHTML = `
+    <div class="sheet" role="dialog" aria-modal="true">
+      <h2>${esc(title)}</h2>
+      <p class="muted">${esc(detail)}</p>
+      <button type="button" class="button-primary" id="user-action-yes">${esc(verb)}</button>
+      <button type="button" class="button-outline" id="user-action-no">Cancel</button>
+    </div>`;
+  document.body.appendChild(backdrop);
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop || event.target.id === "user-action-no") {
+      closeSheet();
+    }
+  });
+  backdrop
+    .querySelector("#user-action-yes")
+    .addEventListener("click", async () => {
+      const button = backdrop.querySelector("#user-action-yes");
+      button.disabled = true;
+      closeSheet();
+      await onConfirm();
+    });
+}
+
 function userRow(user) {
+  const status = !user.active ? "Inactive" : user.frozen ? "Frozen" : "Active";
   const action = user.isSelf
     ? `<p class="muted">This is your login.</p>`
-    : `<button type="button" class="button-outline" data-user-id="${esc(user.id)}" data-user-name="${esc(user.name)}" data-active="${user.active ? "true" : "false"}">${
-        user.active ? "Deactivate" : "Activate"
-      }</button>`;
+    : `<div class="user-actions">
+        <button type="button" class="button-outline" data-action="active" data-user-id="${esc(user.id)}" data-user-name="${esc(user.name)}" data-active="${user.active ? "true" : "false"}">${
+          user.active ? "Deactivate" : "Activate"
+        }</button>
+        ${
+          user.active
+            ? `<button type="button" class="button-outline" data-action="frozen" data-user-id="${esc(user.id)}" data-user-name="${esc(user.name)}" data-frozen="${user.frozen ? "true" : "false"}">${
+                user.frozen ? "Unfreeze" : "Freeze"
+              }</button>
+               <button type="button" class="button-outline" data-action="reset" data-user-id="${esc(user.id)}" data-user-name="${esc(user.name)}">Reset password</button>`
+            : ""
+        }
+      </div>`;
   return `
     <article class="row">
       <div class="row-head">
         <h4>${esc(user.name)}</h4>
-        <span class="pill">${user.active ? "Active" : "Inactive"}</span>
+        <span class="pill">${status}</span>
       </div>
       <p class="muted">${esc(user.username)}</p>
       <p class="muted">${esc(user.profile || "")}${user.email ? " · " + esc(user.email) : ""}</p>

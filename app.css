@@ -637,6 +637,16 @@ p {
   font-weight: 600;
 }
 
+.user-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.user-actions .button-outline {
+  min-height: 44px;
+}
+
 .next {
   margin-top: 8px;
   padding: 8px 10px;
