@@ -9210,6 +9210,21 @@ async function renderUsers(token, params) {
   }
   const search = params.get("search") || "";
   shell("Users", loading(), "", { back: "#/me" });
+  me = await get("me");
+  if (token !== renderToken) {
+    return;
+  }
+  if (!canManageUsers()) {
+    shell(
+      "Users",
+      `<p class="muted">This screen is not available for your login.</p>`,
+      "",
+      {
+        back: "#/me"
+      }
+    );
+    return;
+  }
   const page = await get("users", { search, pageSize: PAGE_SIZE });
   if (token !== renderToken) {
     return;
