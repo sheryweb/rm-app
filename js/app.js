@@ -1083,7 +1083,9 @@ async function paymentPlanBox(deal, token) {
           .map(
             (line) => `
           <p class="kv">
-            <span>${esc(line.name)}${line.dueDate ? "<br /><small>" + esc(shortDate(line.dueDate)) + "</small>" : ""}</span>
+            <span>${esc(line.name)}${
+              line.handover ? ` <span class="pill pill-warn">Handover</span>` : ""
+            }${line.dueDate ? "<br /><small>" + esc(shortDate(line.dueDate)) + "</small>" : ""}</span>
             <b>${esc(line.amount == null ? "—" : money(line.amount, plan.currencyCode))}<br /><small>${esc(
               line.status || ""
             )}${
@@ -1582,7 +1584,9 @@ async function renderSalesPerformance(token, params) {
   filters.date = data.selectedDate || filters.date;
   filters.from = data.selectedRangeStart || filters.from;
   filters.to = data.selectedRangeEnd || filters.to;
-  const projectNames = new Set((data.projectOptions || []).map((option) => option.value));
+  const projectNames = new Set(
+    (data.projectOptions || []).map((option) => option.value)
+  );
   if (filters.project && !projectNames.has(filters.project)) {
     filters.project = "";
   }
@@ -1592,7 +1596,10 @@ async function renderSalesPerformance(token, params) {
   query.startDate = filters.from;
   query.endDate = filters.to;
   const projectDeals = filters.project
-    ? await get("team/salesperformance/project", { ...query, project: filters.project })
+    ? await get("team/salesperformance/project", {
+        ...query,
+        project: filters.project
+      })
     : null;
   if (token !== renderToken) {
     return;
@@ -1879,17 +1886,15 @@ async function renderSalesPerformance(token, params) {
         reload({ period: "Date Range", ...presetRange(button.dataset.preset) })
       )
     );
-  root
-    .querySelectorAll("[data-drill]")
-    .forEach((button) =>
-      button.addEventListener("click", () => {
-        const drill = JSON.parse(button.dataset.drill);
-        if (drill.project) {
-          sessionStorage.setItem("perf-to-project", "1");
-        }
-        reload(drill);
-      })
-    );
+  root.querySelectorAll("[data-drill]").forEach((button) =>
+    button.addEventListener("click", () => {
+      const drill = JSON.parse(button.dataset.drill);
+      if (drill.project) {
+        sessionStorage.setItem("perf-to-project", "1");
+      }
+      reload(drill);
+    })
+  );
   root
     .querySelectorAll("[data-rm]")
     .forEach((button) =>
