@@ -170,6 +170,11 @@ const TABS = [
     icon: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zm-7 9a7 7 0 0 1 14 0zm14-9a3 3 0 1 0 0-6m2 15h4a6 6 0 0 0-6-6"
   },
   {
+    path: "agencies",
+    label: "Agencies",
+    icon: "M4 20V9l8-5 8 5v11zM9 20v-6h6v6"
+  },
+  {
     path: "units",
     label: "Units",
     icon: "M4 21V5l8-3 8 3v16zM9 9h2m2 0h2M9 13h2m2 0h2M9 17h2m2 0h2"
@@ -6576,6 +6581,204 @@ function renderClients(token, params) {
   );
 }
 
+// -------------------------------------------------------------------- agencies
+// Broker agencies under this RM (directors: their team). View only: the app never edits
+// an agency account.
+
+function agencyStatusPill(status) {
+  const value = status || "No Status";
+  const tone =
+    value === "Completed"
+      ? "pill-ok"
+      : value === "Cancelled"
+        ? "pill-muted"
+        : value === "Incomplete Registration" || value === "In Process"
+          ? "pill-warn"
+          : "pill-info";
+  return `<span class="pill ${tone}">${esc(value)}</span>`;
+}
+
+function agencyLicencePill(state) {
+  if (state === "expired") {
+    return `<span class="pill pill-urgent">Licence expired</span>`;
+  }
+  if (state === "expiring") {
+    return `<span class="pill pill-warn">Licence expiring</span>`;
+  }
+  return "";
+}
+
+function agencyRow(agency) {
+  return `
+    <article class="row is-link" data-open="#/agency?id=${esc(agency.id)}">
+      <div class="row-head">
+        <h4>${esc(agency.name)}</h4>
+        ${agencyStatusPill(agency.status)}
+      </div>
+      <p class="muted">${esc([agency.phone, agency.email].filter(Boolean).join(" · "))}</p>
+      <p class="muted">${esc(
+        [
+          agency.emirate,
+          agency.licenceExpiry ? "Licence " + shortDate(agency.licenceExpiry) : "",
+          hasTeamView() && agency.ownerName ? agency.ownerName : ""
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      )}</p>
+      ${agencyLicencePill(agency.licenceState)}
+    </article>`;
+}
+
+async function renderAgencies(token, params) {
+  const status = params.get("status") || "all";
+  const search = params.get("search") || "";
+  shell("Agencies", loading(), "agencies");
+  const summary = await get("agencies/summary");
+  if (token !== renderToken) {
+    return;
+  }
+  const chipsFor = [
+    { key: "all", label: "All", count: summary.total || 0 },
+    ...(summary.statuses || []).map((item) => ({
+      key: item.key,
+      label: item.label,
+      count: item.count
+    }))
+  ];
+  const screen = document.getElementById("screen");
+  screen.innerHTML = `
+    <p class="muted">${
+      hasTeamView()
+        ? "Broker agencies under your team. View only."
+        : "Broker agencies under you. View only."
+    }</p>
+    ${chips(chipsFor, status, "status")}
+    <input class="search" id="search" type="search" placeholder="Search name, email, phone, licence, ORN" value="${esc(search)}" />
+    <div class="list" id="list"></div>`;
+  screen.querySelectorAll("[data-status]").forEach((button) =>
+    button.addEventListener("click", () =>
+      go("agencies", {
+        status: button.dataset.status === "all" ? "" : button.dataset.status,
+        search
+      })
+    )
+  );
+  document.getElementById("search").addEventListener("change", (event) =>
+    go("agencies", {
+      status: status === "all" ? "" : status,
+      search: event.target.value.trim()
+    })
+  );
+  openOnTap(document.getElementById("list"));
+  infiniteList(
+    document.getElementById("list"),
+    (offset) =>
+      get("agencies", {
+        status: status === "all" ? "" : status,
+        search,
+        pageSize: PAGE_SIZE,
+        offset
+      }),
+    (agency) => agencyRow(agency),
+    search || status !== "all"
+      ? "No agencies match."
+      : "No agencies under you yet.",
+    token
+  );
+}
+
+async function renderAgency(token, params) {
+  shell("Agency", loading(), "agencies", { back: "#/agencies" });
+  const agency = await get("agencies/detail", { id: params.get("id") });
+  if (token !== renderToken) {
+    return;
+  }
+  const number = agency.phone || agency.landline || agency.adminNumber;
+  const contact = [
+    number ? `<a class="action" href="tel:${esc(number)}">Call</a>` : "",
+    number
+      ? `<a class="action" href="https://wa.me/${esc(String(number).replace(/[^0-9]/g, ""))}" target="_blank" rel="noopener">WhatsApp</a>`
+      : "",
+    agency.email
+      ? `<a class="action" href="mailto:${esc(agency.email)}">Email</a>`
+      : ""
+  ].join("");
+  const agents = (agency.agents || [])
+    .map(
+      (agent) => `
+      <div class="alert-row">
+        <span><b>${esc(agent.name)}</b>${
+          agent.agencyAdmin ? ` <span class="pill pill-info">Admin</span>` : ""
+        }<br /><small>${esc([agent.phone, agent.email].filter(Boolean).join(" · "))}</small></span>
+      </div>`
+    )
+    .join("");
+  const deals = (agency.deals || [])
+    .map(
+      (deal) => `
+      <a class="alert-row deal-line" href="#/deal?id=${esc(deal.id)}">
+        <span><b>${esc([deal.project, deal.unit].filter(Boolean).join(" · ") || deal.title)}</b><br /><small>${esc(deal.stage)}</small></span>
+        <span>›</span>
+      </a>`
+    )
+    .join("");
+  document.getElementById("screen").innerHTML = `
+    <div class="card">
+      <div class="row-head">
+        <h2 class="detail-title">${esc(agency.name)}</h2>
+        ${agencyStatusPill(agency.status)}
+      </div>
+      ${agency.nameArabic ? `<p class="muted">${esc(agency.nameArabic)}</p>` : ""}
+      ${agencyLicencePill(agency.licenceState)}
+      ${contact ? `<div class="actions">${contact}</div>` : ""}
+    </div>
+    <p class="muted">Agency records are view only in the app.</p>
+    <h3 class="section-title">Status</h3>
+    <div class="card">
+      ${field("Status", agency.status)}
+      ${field("In Process", shortDate(agency.inProcessDate))}
+      ${field("Agreement Issued", shortDate(agency.agreementIssuedDate))}
+      ${field("Half Executed", shortDate(agency.halfExecutedDate))}
+      ${field("Registration", shortDate(agency.registrationDate))}
+      ${field("Renewal Half Executed", shortDate(agency.renewalHalfExecutedDate))}
+      ${field("Amendment", shortDate(agency.amendmentDate))}
+      ${field("Assigned RM", agency.ownerName)}
+      ${field("Bookings", agency.bookings == null ? "" : String(agency.bookings))}
+    </div>
+    <h3 class="section-title">Contact</h3>
+    <div class="card">
+      ${field("Company Email", agency.email)}
+      ${field("Second Email", agency.email2)}
+      ${field("Phone", agency.phone)}
+      ${field("Landline", agency.landline)}
+      ${field("Admin Number", agency.adminNumber)}
+      ${field("Address", agency.billingAddress)}
+    </div>
+    <h3 class="section-title">Business</h3>
+    <div class="card">
+      ${field("Trade Licence", agency.tradeLicense)}
+      ${field("Licence Issued", shortDate(agency.tradeLicenseIssueDate))}
+      ${field("Licence Expiry", shortDate(agency.licenceExpiry))}
+      ${field("ORN-RERA Number", agency.orn)}
+      ${field("TRN Number", agency.trn)}
+      ${field("VAT TRN", agency.vatTrn)}
+      ${field("Registered Emirate", agency.emirate)}
+      ${field("Category", agency.category)}
+      ${field("International", agency.international)}
+    </div>
+    <h3 class="section-title">Director / Authorized Signatory</h3>
+    <div class="card">
+      ${field("Name", agency.signatoryName)}
+      ${field("Name (Arabic)", agency.signatoryNameArabic)}
+      ${field("Email", agency.signatoryEmail)}
+      ${field("Number", agency.signatoryNumber)}
+    </div>
+    <h3 class="section-title">Agents</h3>
+    ${agents ? `<div class="card alert-list">${agents}</div>` : emptyBox("No agents on this agency.")}
+    <h3 class="section-title">Deals</h3>
+    ${deals ? `<div class="card alert-list">${deals}</div>` : emptyBox("No deals through this agency yet.")}`;
+}
+
 // ------------------------------------------- a record as Salesforce shows it
 // The sections, fields, labels and order come from the page layout Salesforce gives the
 // signed-in RM, so the app always matches the Salesforce record page; nothing is listed here.
@@ -9935,6 +10138,10 @@ async function render() {
       renderClients(token, params);
     } else if (path === "client") {
       await renderClient(token, params);
+    } else if (path === "agencies") {
+      await renderAgencies(token, params);
+    } else if (path === "agency") {
+      await renderAgency(token, params);
     } else if (path === "contact") {
       await renderContact(token, params);
     } else if (path === "contact-new") {
